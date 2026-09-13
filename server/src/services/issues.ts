@@ -234,6 +234,7 @@ import {
   mergeLegacyLabelsIntoKvLabels,
   normalizeIssueIdentifier as normalizeIssueReferenceIdentifier,
   normalizeLabelNameToKvKey,
+  INTERNAL_OPERATION_ORIGIN_KIND,
 } from "@paperclipai/shared";
 import { conflict, forbidden, notFound, unprocessable } from "../errors.js";
 import { isForeignKeyViolation, isUniqueViolation } from "../db-errors.js";
@@ -2105,6 +2106,7 @@ export interface IssueFilters {
   includeRoutineExecutions?: boolean;
   excludeRoutineExecutions?: boolean;
   includePluginOperations?: boolean;
+  includeInternalOperations?: boolean;
   includeBlockedBy?: boolean;
   includeBlockedInboxAttention?: boolean;
   includeLiveDescendantSummary?: boolean;
@@ -3574,6 +3576,21 @@ function maxValidDate(
     }
   }
   return latest;
+}
+
+function nonInternalOperationIssueCondition() {
+  return ne(issues.originKind, INTERNAL_OPERATION_ORIGIN_KIND);
+}
+
+function shouldIncludeInternalOperationIssues(
+  filters: IssueFilters | undefined,
+) {
+  return Boolean(
+    filters?.includeInternalOperations ||
+      filters?.originKind ||
+      filters?.originKindPrefix ||
+      filters?.originId,
+  );
 }
 
 export function deriveIssueUserContext(
@@ -7899,6 +7916,7 @@ function issueListVisibilityConditions(companyId: string, filters?: IssueFilters
   const lowTrustCondition = lowTrustBoundaryIssueCondition(companyId, filters?.lowTrustBoundary);
   if (lowTrustCondition) conditions.push(lowTrustCondition);
   if (!shouldIncludePluginOperationIssues(filters)) conditions.push(nonPluginOperationIssueCondition());
+  if (!shouldIncludeInternalOperationIssues(filters)) conditions.push(nonInternalOperationIssueCondition());
   return conditions;
 }
 
@@ -8010,6 +8028,8 @@ async function blockedInboxIssueConditions(
   }
   if (!shouldIncludePluginOperationIssues(filters))
     conditions.push(nonPluginOperationIssueCondition());
+  if (!shouldIncludeInternalOperationIssues(filters))
+    conditions.push(nonInternalOperationIssueCondition());
   if (filters?.labelId) {
     const [targetLabel] = await dbOrTx
       .select()
@@ -10590,6 +10610,8 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
       }
       if (!shouldIncludePluginOperationIssues(filters))
         conditions.push(nonPluginOperationIssueCondition());
+      if (!shouldIncludeInternalOperationIssues(filters))
+        conditions.push(nonInternalOperationIssueCondition());
       const [row] = await db
         .select({ count: sql<number>`count(*)` })
         .from(issues)
@@ -10606,6 +10628,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
         eq(issues.companyId, companyId),
         visibleIssueCondition(),
         nonPluginOperationIssueCondition(),
+        nonInternalOperationIssueCondition(),
         unreadForUserCondition(companyId, userId),
       ];
       const statuses = parseStatusFilter(status);
