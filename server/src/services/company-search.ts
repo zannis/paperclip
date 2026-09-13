@@ -56,7 +56,7 @@ import {
   matchTerms,
   type IssueSearchRow,
 } from "./company-search-snippets.js";
-import { visibleIssueCondition } from "./issue-visibility.js";
+import { surfaceIssueCondition } from "./issue-visibility.js";
 import { parseTaskSearch, runWithTaskSearchContextProbe, taskSearchCtes, taskSearchFieldMatch, taskSearchScore } from "./task-search.js";
 import { listIssueStatusBlockerAttention } from "./issue-status-presentation.js";
 import { sqlPositiveIntLiteral } from "../database-id-filter.js";
@@ -601,7 +601,7 @@ export function companySearchService(db: Db) {
 
         const resultRows = await runWithTaskSearchContextProbe(db, companyId, taskSearch, scope !== "issues", (execDb, contextProbe) =>
           execDb.execute(sql`
-            ${taskSearchCtes(companyId, taskSearch, scope !== "issues", and(...issueFilters), options?.issueReadCondition, { includeDisplayStatus: true, includeFieldMatchFlags: false, contextProbe })}
+            ${taskSearchCtes(companyId, taskSearch, scope !== "issues", and(surfaceIssueCondition(), ...issueFilters), options?.issueReadCondition, { includeDisplayStatus: true, includeFieldMatchFlags: false, contextProbe })}
             ${sql.join(branches, sql` UNION ALL `)}
           `) as unknown as Promise<Array<SearchAggregateRow & Omit<IssueSearchRow, "commentSnippet" | "commentId" | "documentSnippet" | "documentTitle" | "documentKey">>>,
         );
@@ -741,7 +741,7 @@ export function companySearchService(db: Db) {
         const artifactIssueFilters = issueFilterConditions(companyId, filters);
         const artifactIssueConditions = [
           eq(issues.companyId, companyId),
-          visibleIssueCondition(),
+          surfaceIssueCondition(),
           ...artifactIssueFilters,
           ...(options?.issueReadCondition ? [options.issueReadCondition] : []),
         ];

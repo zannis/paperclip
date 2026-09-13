@@ -34,7 +34,7 @@ import { pullRequestSeedProductCondition } from "./decision-queue-seed-rules.js"
 import { DECISION_QUEUE_SEEDS, decisionQueueService } from "./decision-queues.js";
 import { automaticReadRecoveryCleanupCondition } from "./issue-participation.js";
 import { ISSUE_LOCAL_INBOX_ACTIVITY_ACTIONS } from "./issue-participation-candidates.js";
-import { attentionIssueCondition, nonChatAndChannelIssueCondition, visibleIssueCondition } from "./issue-visibility.js";
+import { attentionIssueCondition, nonChatAndChannelIssueCondition, surfaceOnlyIssueCondition, visibleIssueCondition } from "./issue-visibility.js";
 import { nonIdleSlackIssueCondition } from "./slack-conversation-state.js";
 
 const DETAIL_IMAGE_LIMIT = 3;
@@ -594,6 +594,7 @@ export async function issueSummaryMap(
     eq(issues.companyId, companyId),
     sql`${issues.id} = any(${sql.param(ids)}::uuid[])`,
     visibilityCondition,
+    surfaceOnlyIssueCondition(),
     readCondition,
   );
   if (!includeContext) {
