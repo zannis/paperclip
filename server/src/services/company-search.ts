@@ -56,7 +56,7 @@ import {
   matchTerms,
   type IssueSearchRow,
 } from "./company-search-snippets.js";
-import { visibleIssueCondition } from "./issue-visibility.js";
+import { surfaceOnlyIssueCondition, visibleIssueCondition } from "./issue-visibility.js";
 import { parseTaskSearch, runWithTaskSearchContextProbe, taskSearchCtes, taskSearchFieldMatch, taskSearchScore } from "./task-search.js";
 import { listIssueStatusBlockerAttention } from "./issue-status-presentation.js";
 import { sqlPositiveIntLiteral } from "../database-id-filter.js";
@@ -624,7 +624,7 @@ export function companySearchService(db: Db) {
           scope !== "issues",
           (execDb, contextProbe, extra) =>
             execDb.execute(sql`
-              ${taskSearchCtes(companyId, taskSearch, scope !== "issues", and(...issueFilters), options?.issueReadCondition, {
+              ${taskSearchCtes(companyId, taskSearch, scope !== "issues", and(surfaceOnlyIssueCondition(), ...issueFilters), options?.issueReadCondition, {
                 includeDisplayStatus: true,
                 includeFieldMatchFlags: false,
                 contextProbe,
@@ -798,6 +798,7 @@ export function companySearchService(db: Db) {
         const artifactIssueConditions = [
           eq(issues.companyId, companyId),
           visibleIssueCondition(),
+          surfaceOnlyIssueCondition(),
           ...artifactIssueFilters,
           ...(options?.issueReadCondition ? [options.issueReadCondition] : []),
         ];
