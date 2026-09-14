@@ -42,6 +42,8 @@ import { errorHandler } from "../middleware/index.js";
 import { LOW_TRUST_MIXED_TRUST_WRITE_BLOCKED_CODE } from "../services/low-trust-privacy.js";
 
 vi.mock("../services/issue-assignment-wakeup.js", () => ({
+  issueAssignmentWakeupFires: (issue: { assigneeAgentId: string | null; status: string }) =>
+    Boolean(issue.assigneeAgentId) && issue.status !== "backlog",
   queueIssueAssignmentWakeup: vi.fn(),
 }));
 
