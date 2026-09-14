@@ -187,6 +187,7 @@ import {
   isIssueReviewVerdictInteraction,
 } from "./issue-review-policy.js";
 import {
+  type IssueUpdatePrecondition,
   issueService,
   listIssueDependencyReadinessMap,
   executeIssuePostCommitActions,
@@ -305,6 +306,18 @@ export type InteractionResolutionMutationOptions = {
     tx: DbTransaction,
     interaction: IssueThreadInteraction,
   ) => Promise<void>;
+  // Reports what the resolution wrote to the source issue itself, so a caller
+  // that has to account for its own writes can declare them. Fired once, from
+  // inside the resolution's transaction, only when the write actually happened.
+  onSourceIssueWrite?: (write: ResolvedInteractionSourceIssueWrite) => void;
+  // Applied to whatever this resolution writes to the source issue, as a
+  // compare-and-swap on the state the caller made its decision against. The
+  // reopen and hand-back branches patch status and both assignee columns from
+  // `issueContext`, which was read before the interaction row was locked, so
+  // without this a third party reassigning the issue in that window has their
+  // change overwritten by a stale value and no one is any the wiser. A mismatch
+  // rolls the resolution back and the caller is told it is stale.
+  expectedCurrentLeaf?: IssueUpdatePrecondition | null;
 };
 
 const GITHUB_PULL_REQUEST_URL_PATTERN =
@@ -454,6 +467,19 @@ type IssueWakeTarget = {
   assigneeUserId?: string | null;
   status: string;
   workMode?: string;
+  parentId?: string | null;
+};
+
+// The leaf fields a resolution wrote to the source issue itself, read from the
+// update's own `RETURNING` row and naming only the columns it patched. Callers
+// that have to account for what they changed — a task-watchdog run declaring
+// its writes — need this: a resolution can move the issue's status and
+// assignee, and those moves are otherwise indistinguishable from a third
+// party's.
+export type ResolvedInteractionSourceIssueWrite = {
+  status?: string;
+  assigneeAgentId?: string | null;
+  assigneeUserId?: string | null;
 };
 
 type ResolvedInteractionResult = {
@@ -3122,6 +3148,11 @@ export function issueThreadInteractionService(
       ? await projectGitAuthorizationService(db).loadConsentAuthority(args.actor.userId, args.actor.authorizationActor)
       : null;
     args.signal?.throwIfAborted();
+    // Applied to every source-issue write below. Empty when the caller named no
+    // expectation, leaving those writes exactly as unconditional as before.
+    const sourceIssuePrecondition = args.mutationOptions?.expectedCurrentLeaf
+      ? { expectedCurrentLeaf: args.mutationOptions.expectedCurrentLeaf }
+      : {};
 
     const now = new Date();
     const postCommitActivityPublications: ActivityPublication[] = [];
@@ -3334,6 +3365,7 @@ export function issueThreadInteractionService(
             status: configuredReviewPending ? "todo" : "done",
             actorAgentId: args.actor.agentId ?? null,
             actorUserId: args.actor.userId ?? null,
+            ...sourceIssuePrecondition,
           },
           tx,
           postCommitActivityPublications,
@@ -3355,6 +3387,8 @@ export function issueThreadInteractionService(
               runOwnerUserId: null,
             };
           }
+          // Status only: the patch above named nothing else about the leaf.
+          args.mutationOptions?.onSourceIssueWrite?.({ status: completedIssue.status });
         }
       } else if (
         shouldReturnAcceptedConfirmationToCreatorAgent({
@@ -3369,6 +3403,7 @@ export function issueThreadInteractionService(
           args.issue.id,
           {
             status: returnStatus,
+            ...sourceIssuePrecondition,
             ...(acceptedPlanStartsExecution ? { workMode: "standard" } : {}),
             assigneeAgentId: lockedCurrent.createdByAgentId,
             assigneeUserId: null,
@@ -3389,12 +3424,20 @@ export function issueThreadInteractionService(
               ? { workMode: returnedIssue.workMode }
               : {}),
           };
+          // This branch hands the issue back to the confirmation's creator, so
+          // it patched the status and both assignee columns.
+          args.mutationOptions?.onSourceIssueWrite?.({
+            status: returnedIssue.status,
+            assigneeAgentId: returnedIssue.assigneeAgentId ?? null,
+            assigneeUserId: returnedIssue.assigneeUserId ?? null,
+          });
         }
       } else if (acceptedPlanStartsExecution) {
         const executionIssue = await issueService(db).update(
           args.issue.id,
           {
             workMode: "standard",
+            ...sourceIssuePrecondition,
             actorAgentId: args.actor.agentId ?? null,
             actorUserId: args.actor.userId ?? null,
           },
@@ -3505,6 +3548,12 @@ export function issueThreadInteractionService(
     ) {
       throw unprocessable("A decline reason is required for this confirmation");
     }
+
+    // Applied to every source-issue write below. Empty when the caller named no
+    // expectation, leaving those writes exactly as unconditional as before.
+    const sourceIssuePrecondition = args.mutationOptions?.expectedCurrentLeaf
+      ? { expectedCurrentLeaf: args.mutationOptions.expectedCurrentLeaf }
+      : {};
 
     const now = new Date();
     const rejectPostCommitActivityPublications: ActivityPublication[] = [];
@@ -3661,7 +3710,10 @@ export function issueThreadInteractionService(
         isNativeCompletionReview(lockedCurrent) ||
         shouldResumeReviewedIssue
       ) {
-        await issueService(db).update(
+        // Reopening the reviewed issue patches its status and both assignee
+        // columns, and a watchdog run that declined a confirmation has to be
+        // able to say so — see `sourceIssueWrite` on the accept path.
+        const reopened = await issueService(db).update(
           args.issue.id,
           {
             status: "todo",
@@ -3669,10 +3721,18 @@ export function issueThreadInteractionService(
             assigneeUserId: null,
             actorAgentId: args.actor.agentId ?? null,
             actorUserId: args.actor.userId ?? null,
+            ...sourceIssuePrecondition,
           },
           tx,
           rejectPostCommitActivityPublications,
         );
+        if (reopened) {
+          args.mutationOptions?.onSourceIssueWrite?.({
+            status: reopened.status,
+            assigneeAgentId: reopened.assigneeAgentId ?? null,
+            assigneeUserId: reopened.assigneeUserId ?? null,
+          });
+        }
       } else if (
         lockedCurrent.continuationPolicy === "requeue_on_resolve" &&
         issueContext.status === "blocked"
@@ -6597,6 +6657,10 @@ export function issueThreadInteractionService(
             id: createdIssue.id,
             assigneeAgentId: createdIssue.assigneeAgentId ?? null,
             status: createdIssue.status,
+            // The parent this resolution hung the task off, so a caller that
+            // has to account for the displacement it caused can name the edge
+            // rather than re-reading where the child sits later.
+            parentId: parentIssueId,
           });
         }
 
