@@ -9,6 +9,7 @@ import type { ActorInfo } from "../types.js";
 import { createOAuthDiscovery } from "../oauth/discovery.js";
 import { oauthConfig } from "../oauth/metadata.js";
 import { projectedConnectionHeaders } from "../connection-methods.js";
+import { buildRemoteHeaders } from "../../tool-connection-headers.js";
 import { nativeProviderCatalogFor } from "../../native-provider-catalogs.js";
 import { restConnectorFor } from "../../connectors/rest-registry.js";
 import { googleWorkspaceCatalogToolTitle, listGoogleWorkspaceRest, probeGoogleWorkspaceRest } from "../../google-workspace-rest-dispatch.js";
@@ -159,10 +160,16 @@ export function createToolCatalogDiscovery(db: Db, { now, audit, secrets, creden
   ): Promise<McpToolDescriptor[]> {
     assertSupportedConnection(connection);
     await assertConnectorConnectionSetupEnabled(connection);
-    let headers = credentialHeaders ?? {
-      ...projectedConnectionHeaders(connection),
-      ...(await resolveCredentialHeaders(connection, actor)),
-    };
+    const projectedHeaders = projectedConnectionHeaders(connection);
+    const headersFor = (resolvedCredentials: Record<string, string>) =>
+      buildRemoteHeaders({
+        connection,
+        projectedHeaders,
+        credentialHeaders: resolvedCredentials,
+      }).headers;
+    let headers = headersFor(
+      credentialHeaders ?? (await resolveCredentialHeaders(connection, actor)),
+    );
     if (isGoogleWorkspaceUnifiedSlug(connection.config.sourceTemplateKey) && !workspaceEndpoint) {
       const grant = await vaultGrantForConnection(connection, actor);
       const scopes = googleWorkspaceGrantedScopes(grant);
@@ -358,10 +365,9 @@ export function createToolCatalogDiscovery(db: Db, { now, audit, secrets, creden
     }
     if (response.status === 401 && (isAwsMcpConnection(connection) || isGitHubAppConnection(connection))) {
       // A refused minted token: mint a fresh one and list again (listing has no side effects).
-      headers = {
-        ...projectedConnectionHeaders(connection),
-        ...(await resolveCredentialHeaders(connection, actor, { forceRefresh: true })),
-      };
+      headers = headersFor(
+        await resolveCredentialHeaders(connection, actor, { forceRefresh: true }),
+      );
       response = await relistAfterCredentialRefresh();
     }
     if (
@@ -378,12 +384,11 @@ export function createToolCatalogDiscovery(db: Db, { now, audit, secrets, creden
         resources: vercelConnectResourcesFor(connection),
       });
       vercelConnect?.evict(request);
-      headers = {
-        ...projectedConnectionHeaders(connection),
-        ...(await resolveVercelCredentialHeaders(connection, grant, {
+      headers = headersFor(
+        await resolveVercelCredentialHeaders(connection, grant, {
           forceRefresh: true,
-        })),
-      };
+        }),
+      );
       response = await relistAfterCredentialRefresh();
     }
     if (
@@ -394,12 +399,11 @@ export function createToolCatalogDiscovery(db: Db, { now, audit, secrets, creden
       // answer, not succeed by falling back to the stored ones.
       !(credentialHeaders && usesClientCredentials(connection))
     ) {
-      headers = {
-        ...projectedConnectionHeaders(connection),
-        ...(await resolveCredentialHeaders(connection, actor, {
+      headers = headersFor(
+        await resolveCredentialHeaders(connection, actor, {
           forceRefresh: true,
-        })),
-      };
+        }),
+      );
       response = await relistAfterCredentialRefresh();
       if (
         response.status === 401 &&
@@ -732,7 +736,11 @@ export function createToolCatalogDiscovery(db: Db, { now, audit, secrets, creden
     const protocolVersion = knownMcpProtocolVersion(eraKey);
     // The extension is defined for stateless MCP (2026-07-28 and later).
     if (!isModernMcpProtocolVersion(protocolVersion)) return null;
-    const headers = { ...projectedConnectionHeaders(connection), ...(await resolveCredentialHeaders(connection, actor)) };
+    const { headers } = buildRemoteHeaders({
+      connection,
+      projectedHeaders: projectedConnectionHeaders(connection),
+      credentialHeaders: await resolveCredentialHeaders(connection, actor),
+    });
     const requestHeaders = { ...headers, "MCP-Protocol-Version": protocolVersion };
     const request = async (method: string, params: Record<string, unknown>, id: string, maxBytes?: number) => {
       const response = await withMcpConnectionFailure(() => requestRemoteHttpEndpoint(new URL(endpoint), mcpHttpRequestInit(requestHeaders, { id, method, params })));
