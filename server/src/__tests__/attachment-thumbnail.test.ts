@@ -151,10 +151,8 @@ function makeAttachment(overrides: Record<string, unknown> = {}) {
 }
 
 async function createApp(storage: StorageService, options?: { companyIds?: string[] }) {
-  const [{ errorHandler }, { issueRoutes }] = await Promise.all([
-    vi.importActual<typeof import("../middleware/index.js")>("../middleware/index.js"),
-    vi.importActual<typeof import("../routes/issues.js")>("../routes/issues.js"),
-  ]);
+  const { errorHandler } = await vi.importActual<typeof import("../middleware/index.js")>("../middleware/index.js");
+  const { issueRoutes } = await vi.importActual<typeof import("../routes/issues.js")>("../routes/issues.js");
   const app = express();
   app.use((req, _res, next) => {
     (req as any).actor = {
@@ -175,10 +173,8 @@ describe("GET /api/attachments/:attachmentId/content?size= thumbnail resizing an
   beforeAll(async () => {
     vi.resetModules();
     registerRouteMocks();
-    await Promise.all([
-      vi.importActual("../middleware/index.js"),
-      vi.importActual("../routes/issues.js"),
-    ]);
+    await vi.importActual("../middleware/index.js");
+    await vi.importActual("../routes/issues.js");
   });
 
   beforeEach(() => {
