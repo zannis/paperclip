@@ -9,6 +9,7 @@ import {
   APP_STORE_HIDDEN_SLUGS,
   CONNECTABLE_APP_DEFINITIONS,
   DEFAULT_OWNERSHIP_AVAILABILITY,
+  CONNECTABLE_APP_SLUGS,
   appSupportsCatalogSetup,
   connectionMethodUsesManagedConnector,
   getAvailableConnectionMethod,
@@ -1037,7 +1038,7 @@ describe("AppDefinition catalog", () => {
       "similarweb",
       "xero",
     ]);
-    expect(APP_STORE_DEFINITIONS).toHaveLength(337);
+    expect(APP_STORE_DEFINITIONS).toHaveLength(338);
     const connectableSlugs = new Set(
       CONNECTABLE_APP_DEFINITIONS.map((entry) => entry.slug),
     );
@@ -6908,4 +6909,27 @@ it("includes X as a hosted MCP connector with Customer OAuth and Bearer Token me
     unlisted: "write",
   });
   expect(app!.agentInstructions?.id).toBe("x-default-v1");
+});
+
+describe("typesafe", () => {
+  const app = APP_DEFINITIONS.find((entry) => entry.slug === "typesafe");
+  it("is a connectable, store-visible API-key tool app", () => {
+    expect(app).toBeTruthy();
+    expect(CONNECTABLE_APP_SLUGS).toContain("typesafe");
+    expect(APP_STORE_DEFINITIONS.some((entry) => entry.slug === "typesafe")).toBe(true);
+    expect(app!.methods).toHaveLength(1);
+    const [method] = app!.methods;
+    expect(method).toMatchObject({
+      key: "api-key",
+      transport: "rest_api",
+      auth: "api_key",
+      riskTier: "S2",
+      keyPlacement: { location: "header", name: "Authorization", prefix: "Bearer " },
+    });
+    expect(method.provider).toBeUndefined();
+    expect(method.credentialFields?.map((field) => field.key)).toEqual(["apiKey"]);
+    expect(method.extensionFields).toEqual([
+      expect.objectContaining({ key: "model", defaultValue: "jev-latest", advanced: true }),
+    ]);
+  });
 });
