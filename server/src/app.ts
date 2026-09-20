@@ -63,6 +63,7 @@ import { taskWorkspaceRoutes } from "./routes/task-workspaces.js";
 import { projectToolRoutes } from "./routes/project-tools.js";
 import { emailChannelService } from "./services/email-channels.js";
 import { emailRoutes, emailWebhookRoutes } from "./routes/email.js";
+import { typesafeRoutes } from "./routes/typesafe.js";
 import { toolActionDeliveryService } from "./services/tool-action-delivery.js";
 import { registerAssignedMcpGateway } from "./services/native-runtime/assigned-mcp-tools.js";
 import express, { Router, type Request as ExpressRequest } from "express";
@@ -1011,6 +1012,7 @@ export async function createApp(
   );
   apiDispatch.use(executionWorkspaceRoutes(db, { pluginWorkerManager: workerManager }));
   apiDispatch.use(emailRoutes(db, emailChannels));
+  apiDispatch.use(typesafeRoutes(db));
   apiDispatch.use(goalRoutes(db));
   apiDispatch.use(responsibilityRoutes(db, { heartbeat: connectionIntentHeartbeat }));
   apiDispatch.use(responsibilityAreaRoutes(db));
