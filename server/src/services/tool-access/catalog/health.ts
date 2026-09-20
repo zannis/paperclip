@@ -23,7 +23,8 @@ import type { ToolAccessAudit } from "../audit.js";
 import type { ConnectionCredentialAccess } from "../credential-access.js";
 import type { ConnectionSetupPolicy } from "../connections/setup-policy.js";
 import { toConnection } from "../connections/projection.js";
-import { isAgentMailConnection, isTypesafeConnection, TYPESAFE_HEALTH_MESSAGE, type ToolCatalogDiscovery } from "./discovery.js";
+import { isAgentMailConnection, TYPESAFE_HEALTH_MESSAGE, type ToolCatalogDiscovery } from "./discovery.js";
+import { isTypesafeConnection } from "../../typesafe-api.js";
 import { healthFailureHttpStatus, isCallerAuthorizationFailure, sanitizeHttpFailure, unreachableServerRemediation, UNSUPPORTED_TOOL_CONNECTION_TRANSPORT_MESSAGE, unsupportedToolConnectionTransport } from "./failures.js";
 
 export const HEALTH_SWEEP_TRANSPORTS: readonly ToolConnectionTransport[] = [
