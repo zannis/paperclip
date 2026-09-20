@@ -403,7 +403,8 @@ suite("held interrupted preparations on the shared ownership path", () => {
   }, 60_000);
 
   it.each([
-    ["an in-progress continuation", "in_progress", { retryReason: "issue_continuation_needed", source: "issue.continuation_recovery" }, 2],
+    // One less than the transient continuation budget, which the fork raises from 3 to 6.
+    ["an in-progress continuation", "in_progress", { retryReason: "issue_continuation_needed", source: "issue.continuation_recovery" }, 5],
     ["a todo task that never reached checkout", "todo", {}, 12],
   ] as const)("bounds repeated lost leases before provider work for %s, then lets Retry continue", async (_label, status, firstContext, cap) => {
     const heartbeat = heartbeatService(db);
