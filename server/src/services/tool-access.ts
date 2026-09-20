@@ -33,8 +33,8 @@ import {
 import { isOAuthEndpointRejection } from "./tool-access/catalog/failures.js";
 import { createCatalogDefaultAccess, toPolicy } from "./tool-access/catalog/default-access.js";
 import { assertAgentFinishDoesNotRelaxPolicies } from "./tool-access/agent-policy-relaxation-guard.js";
-import { createToolCatalogDiscovery, isTypesafeConnection, TYPESAFE_GALLERY_KEY } from "./tool-access/catalog/discovery.js";
-export { isTypesafeConnection, TYPESAFE_GALLERY_KEY } from "./tool-access/catalog/discovery.js";
+import { createToolCatalogDiscovery } from "./tool-access/catalog/discovery.js";
+import { isTypesafeConnection, TYPESAFE_GALLERY_KEY } from "./typesafe-api.js";
 import { createConnectionHealth } from "./tool-access/catalog/health.js";
 import { getToolConnectionReviewCounts } from "./tool-access/catalog/review-counts.js";
 import { createToolAppAttention } from "./tool-access/catalog/attention.js";
