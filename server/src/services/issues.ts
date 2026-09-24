@@ -6697,6 +6697,7 @@ const issueListSelect = {
   scope: issues.scope,
   displayStatus: issueDisplayStatusSql(),
   statusVersion: issues.statusVersion,
+  revision: issues.revision,
   lastStatusDecisionId: issues.lastStatusDecisionId,
   workMode: issues.workMode,
   harnessKind: issues.harnessKind,
