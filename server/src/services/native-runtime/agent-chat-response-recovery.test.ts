@@ -912,7 +912,8 @@ describe.skipIf(!support.supported)("committed Agent Chat reply recovery", () =>
     expect(entries).toHaveLength(1);
     await expect(work.check(entries[0])).resolves.toBeNull();
     expect(await comments(f.runId)).toEqual([expect.objectContaining({ body: f.reply, createdByRunId: f.runId })]);
-    expect(await issue(f.issueId)).toEqual({ ...before, updatedAt: expect.any(Date) });
+    // The reply's comment touches the row, which moves updatedAt and the fork's revision.
+    expect(await issue(f.issueId)).toEqual({ ...before, updatedAt: expect.any(Date), revision: expect.any(Number) });
     expect(await db.select().from(issueThreadInteractions).where(eq(issueThreadInteractions.issueId, f.issueId))).toEqual(reviews);
     expect(await work.load(f.input)).toEqual([]);
     await expect(recoverCommittedNativeChatResponse(db, f.input)).resolves.toBe(false);
