@@ -1122,6 +1122,17 @@ const issueCommentAttachmentIdsSchema = z
     message: "Attachment ids must be unique",
   });
 
+export const issueUpdateExpectationSchema = z
+  .object({
+    revision: z.number().int().nonnegative().optional(),
+    status: z.enum(ISSUE_STATUSES).optional(),
+    assigneeAgentId: z.string().trim().min(1).nullable().optional(),
+    descriptionSha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  })
+  .strict();
+
+export type IssueUpdateExpectation = z.infer<typeof issueUpdateExpectationSchema>;
+
 export const updateIssueSchema = objectWithoutDefaults(
   createIssueBaseSchema.omit({
     workspaceSelection: true,
@@ -1161,6 +1172,7 @@ export const updateIssueSchema = objectWithoutDefaults(
     /** Opt-in when transitioning visibility from private to open to also publish manageable private subtasks. */
     cascadePrivateSubtasks: z.boolean().optional(),
     hiddenAt: z.string().datetime().nullable().optional(),
+    expected: issueUpdateExpectationSchema.optional(),
   });
 
 export type UpdateIssue = z.infer<typeof updateIssueSchema>;
