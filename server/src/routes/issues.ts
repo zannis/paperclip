@@ -17179,11 +17179,7 @@ export function issueRoutes(
       );
       if (!issueMutationAccess) return;
       if ((req.body.comment || req.body.summary) && !(await assertBoardCommentNotPaused(req, res, existing))) return;
-      // Fail-fast: a stale `expected` must not trigger any of the side
-      // effects below (interrupt/cancel-run, comment-cancels-retry,
-      // reassignment, terminal status, workspace reopen) before `svc.update`
-      // ever runs. The authoritative check stays under `runUpdate`'s row
-      // lock; this narrows, but does not close, the race with it.
+      // Pre-side-effect check; the authoritative one runs under svc.update's row lock.
       assertIssueExpectation(existing, req.body.expected);
       const issueMutationAuthorizationReason = issueWriteAuthorizationReason(
         req,
@@ -18969,11 +18965,12 @@ export function issueRoutes(
       if (enteringBlocked) {
         const blockedIssue = issue;
         let ownerNotifiedAt: Date | null = null;
+        let notifiedRevision: number | null = null;
         await deliverAgentUnblockNotification({
           issue: blockedIssue,
           wakeup: heartbeat.wakeup,
           markNotified: async (blockedOwnerNotifiedAt) => {
-            await db
+            const [notified] = await db
               .update(issueRows)
               .set({ blockedOwnerNotifiedAt })
               .where(
@@ -18981,7 +18978,9 @@ export function issueRoutes(
                   eq(issueRows.id, blockedIssue.id),
                   eq(issueRows.companyId, blockedIssue.companyId),
                 ),
-              );
+              )
+              .returning({ revision: issueRows.revision });
+            notifiedRevision = notified?.revision ?? null;
             ownerNotifiedAt = blockedOwnerNotifiedAt;
           },
           onError: async (err) => {
@@ -18996,7 +18995,11 @@ export function issueRoutes(
           },
         });
         if (ownerNotifiedAt) {
-          issue = { ...blockedIssue, blockedOwnerNotifiedAt: ownerNotifiedAt };
+          issue = {
+            ...blockedIssue,
+            blockedOwnerNotifiedAt: ownerNotifiedAt,
+            ...(notifiedRevision !== null ? { revision: notifiedRevision } : {}),
+          };
         }
       }
 
@@ -19725,6 +19728,11 @@ export function issueRoutes(
         // as the comment route, at the same funnel: an audit comment enqueues no
         // wake, so it cannot steer the execution path the run just restored.
         const watchdogAuditCommentOnly = isTaskWatchdogAuditComment(res);
+        const conditionalParkRequested =
+          req.body.expected !== undefined &&
+          (req.body.status === "blocked" ||
+            req.body.status === "done" ||
+            req.body.status === "cancelled");
         const addWakeup = (agentId: string, wakeup: WakeupRequest) => {
           if (watchdogAuditCommentOnly) return;
           const wakeIssueId =
@@ -19733,6 +19741,8 @@ export function issueRoutes(
             typeof wakeup.payload.issueId === "string"
               ? wakeup.payload.issueId
               : issue.id;
+          // A conditional park (quiesce/fence) must wake nobody on the parked issue.
+          if (conditionalParkRequested && wakeIssueId === issue.id) return;
           // Provider turns use the task identifier as their session key. Board
           // messages must resume that same session instead of creating a UUID-keyed fork.
           if (wakeIssueId === issue.id && (issue as { externalConversationState?: unknown }).externalConversationState && issue.identifier) {
