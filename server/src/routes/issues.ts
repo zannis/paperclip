@@ -18684,6 +18684,9 @@ export function issueRoutes(
       const publishingPrivateIssue =
         (existing.visibility === "private" || existing.privacyRootIssueId !== null) &&
         updateFields.visibility === "open";
+      const conditionalUpdateRequested = req.body.expected !== undefined;
+      const conditionalCommentRequested =
+        conditionalUpdateRequested && Boolean(commentBody);
       const shouldUseTransactionalIssueUpdate =
         Boolean(commentAttachmentIds?.length) ||
         agentCommentUpdate ||
@@ -18695,7 +18698,8 @@ export function issueRoutes(
         persistReviewActivityTransactionally ||
         reviewPolicySensitiveMutationRequested ||
         publishingPrivateIssue ||
-        lowTrustAgentWrite;
+        lowTrustAgentWrite ||
+        conditionalUpdateRequested;
       try {
         if (shouldUseTransactionalIssueUpdate) {
           issue = await db.transaction(async (tx) => {
@@ -18854,6 +18858,33 @@ export function issueRoutes(
                 companyId: updated.companyId, issueId: updated.id, agentId: updated.assigneeAgentId, responsibleUserId: actor.actorId,
                 sourceCommentId: transactionalComment.id, sourceKey: `comment:${transactionalComment.id}`, acceptedAt: new Date(transactionalComment.createdAt),
               });
+            } else if (conditionalCommentRequested) {
+              // A conditional update's status and comment commit together, before any wake.
+              transactionalComment = await svc.addComment(
+                id,
+                commentBody,
+                {
+                  agentId: actor.agentId ?? undefined,
+                  userId:
+                    actor.actorType === "user" ? actor.actorId : undefined,
+                  runId: actor.runId,
+                  onBehalfOfUserId: authenticatedActorResponsibleUserId(req),
+                },
+                {
+                  authorizationReason: issueMutationAuthorizationReason,
+                  clientRequestId: actor.actorType === "user" ? commentClientRequestId : undefined,
+                  mirrorToSlack: actor.actorType === "user",
+                  afterInsert: taskWatchdogAuditCommentClaim(res),
+                },
+                tx,
+              );
+            }
+            if (transactionalComment) {
+              // The comment bumped the row under this transaction's lock, so these are still our own values.
+              const afterComment = await svc.getByIdForUpdate(id, tx);
+              if (!afterComment) return null;
+              updated.revision = afterComment.revision;
+              updated.updatedAt = afterComment.updatedAt;
             }
 
             if (decision && decisionId) {
