@@ -17206,6 +17206,7 @@ export function issueRoutes(
         expectedStatusVersion,
         cascadePrivateSubtasks: cascadePrivateSubtasksRequested,
         onBehalfOfUserId: _requestedOnBehalfOfUserId,
+        expected: expectedPrecondition,
         ...updateFields
       } = req.body;
       if (
@@ -18467,6 +18468,7 @@ export function issueRoutes(
         ...(expectedPersonalProjectResponsibleUserId !== undefined
           ? { expectedPersonalProjectResponsibleUserId }
           : {}),
+        expected: expectedPrecondition,
         ...(watchdogWritePrecondition ? { expectedCurrentLeaf: watchdogWritePrecondition } : {}),
         // The audit exception establishes that this request writes no issue
         // fields, and the service derives more below that check: an issue with no

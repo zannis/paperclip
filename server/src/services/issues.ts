@@ -205,6 +205,7 @@ import type {
   IssueBlockedInboxIssueRef,
   IssueRelationIssueSummary,
   IssueScope,
+  IssueUpdateExpectation,
   IssueWatchdogSummary,
   LabelFilterExpr,
   LowTrustBoundary,
@@ -236,7 +237,8 @@ import {
   normalizeLabelNameToKvKey,
   INTERNAL_OPERATION_ORIGIN_KIND,
 } from "@paperclipai/shared";
-import { conflict, forbidden, notFound, unprocessable } from "../errors.js";
+import { conflict, forbidden, HttpError, notFound, unprocessable } from "../errors.js";
+import { assertIssueExpectation } from "./issue-expectation.js";
 import { isForeignKeyViolation, isUniqueViolation } from "../db-errors.js";
 import { logger } from "../middleware/logger.js";
 import { parseObject } from "../adapters/utils.js";
@@ -13545,6 +13547,9 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
          */
         expectedParentId?: string | null;
         expectedCurrentLeaf?: IssueUpdatePrecondition | null;
+        // Client-facing compare-and-swap precondition (PATCH `expected`); see
+        // `assertIssueExpectation`. Distinct from `expectedCurrentLeaf` above.
+        expected?: IssueUpdateExpectation;
         /**
          * Persist nothing this update derived on its own, so it writes only the
          * fields the caller named. For a caller whose authority is bounded to
@@ -13583,6 +13588,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
         .where(idPredicate)
         .then((rows: Array<typeof issues.$inferSelect>) => rows[0] ?? null);
       if (!existing) return null;
+      assertIssueExpectation(existing, data.expected); // fail fast, before any validation work
       let parentAdjustment: IssueParentAdjustment | null = null;
       // A move placed beside its requested parent still inherits that parent's privacy.
       let privacySourceParentId: string | null = null;
@@ -13658,6 +13664,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
         // Creation provenance never changes after create.
         originIssueId: _originIssueId,
         expectedCurrentLeaf,
+        expected,
         suppressServerDerivedFields,
         ...issueData
       } = data;
@@ -14157,6 +14164,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
             parentIssueId: receiptExisting.parentId,
           });
         }
+        assertIssueExpectation(receiptExisting, expected); // authoritative: under the row lock
         // The blocker half of the precondition, checked here because the row
         // lock is held from the statement above until this transaction commits.
         // It is checked whether or not this request writes blockers: the caller
