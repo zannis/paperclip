@@ -36,6 +36,7 @@ import { automaticReadRecoveryCleanupCondition } from "./issue-participation.js"
 import { ISSUE_LOCAL_INBOX_ACTIVITY_ACTIONS } from "./issue-participation-candidates.js";
 import { attentionIssueCondition, nonChatAndChannelIssueCondition, surfaceOnlyIssueCondition, visibleIssueCondition } from "./issue-visibility.js";
 import { nonIdleSlackIssueCondition } from "./slack-conversation-state.js";
+import { relationBlockerCounts } from "./grouped-child-blocker-edge.js";
 
 const DETAIL_IMAGE_LIMIT = 3;
 
@@ -778,6 +779,7 @@ export async function blockingIssueMap(
       eq(issueRelations.companyId, companyId),
       eq(issues.companyId, companyId),
       eq(issueRelations.type, "blocks"),
+      relationBlockerCounts(),
       inUuidArray(issueRelations.relatedIssueId, ids),
       isNull(issues.hiddenAt),
       readCondition,

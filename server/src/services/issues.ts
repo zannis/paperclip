@@ -359,6 +359,7 @@ import {
 } from "./issue-review-attention.js";
 import { reviewCoverageInteractionCondition } from "./issue-question-context.js";
 import { secretSafeTaskTitle } from "./task-title-secrets.js";
+import { relationBlockerCounts, blockerCountsFor } from "./grouped-child-blocker-edge.js";
 
 const ALL_ISSUE_STATUSES = [
   "backlog",
@@ -3035,6 +3036,7 @@ export async function listIssueDependencyReadinessMap(
         and(
           eq(issueRelations.companyId, companyId),
           eq(issueRelations.type, "blocks"),
+          relationBlockerCounts(),
           inArray(issueRelations.relatedIssueId, uniqueIssueIds),
         ),
       );
@@ -3092,6 +3094,7 @@ export async function listIssueDependencyReadinessMap(
         and(
           eq(issueRelations.companyId, companyId),
           eq(issueRelations.type, "blocks"),
+          relationBlockerCounts(),
           inArray(issueRelations.relatedIssueId, uniqueIssueIds),
         ),
       )
@@ -3250,6 +3253,7 @@ async function listUnresolvedBlockerDetails(
 async function listUnresolvedBlockerIssueIds(
   dbOrTx: Pick<Db, "select">,
   companyId: string,
+  dependentIssueId: string,
   blockerIssueIds: string[],
 ) {
   const uniqueBlockerIssueIds = [...new Set(blockerIssueIds.filter(Boolean))];
@@ -3261,6 +3265,7 @@ async function listUnresolvedBlockerIssueIds(
       and(
         eq(issues.companyId, companyId),
         inArray(issues.id, uniqueBlockerIssueIds),
+        blockerCountsFor(issues, dependentIssueId),
         // Cancelled blockers intentionally remain unresolved until the relation changes.
         ne(issues.status, "done"),
       ),
@@ -4600,8 +4605,8 @@ async function liveDescendantCountMapForIssues(
           WHERE company_id = ${companyId}
             AND status IN ('queued', 'running')
         ),
-        live_issues(live_issue_id, parent_id, started) AS MATERIALIZED (
-          SELECT DISTINCT live_issue.id, live_issue.parent_id, live_run.started
+        live_issues(live_issue_id, parent_id, started, grouped_child) AS MATERIALIZED (
+          SELECT DISTINCT live_issue.id, live_issue.parent_id, live_run.started, live_issue.grouped_child
           FROM live_runs live_run
           JOIN issues live_issue ON live_issue.execution_run_id = live_run.id
           WHERE EXISTS (SELECT 1 FROM live_runs)
@@ -4611,7 +4616,7 @@ async function liveDescendantCountMapForIssues(
             AND live_issue.hidden_at IS NULL
             AND live_issue.harness_kind IS NULL
           UNION
-          SELECT DISTINCT live_issue.id, live_issue.parent_id, live_run.started
+          SELECT DISTINCT live_issue.id, live_issue.parent_id, live_run.started, live_issue.grouped_child
           FROM live_runs live_run
           JOIN issues live_issue ON live_issue.id = live_run.ctx_issue_id
           WHERE live_run.ctx_issue_id IS NOT NULL
@@ -4620,11 +4625,11 @@ async function liveDescendantCountMapForIssues(
             AND live_issue.hidden_at IS NULL
             AND live_issue.harness_kind IS NULL
         ),
-        live_ancestors(live_issue_id, started, ancestor_id, next_parent_id, visited_issue_ids) AS (
-          SELECT live_issues.live_issue_id, live_issues.started, parent.id, parent.parent_id, ARRAY[live_issues.live_issue_id, parent.id]
+        live_ancestors(live_issue_id, started, ancestor_id, next_parent_id, ancestor_grouped_child, visited_issue_ids) AS (
+          SELECT live_issues.live_issue_id, live_issues.started, parent.id, parent.parent_id, parent.grouped_child, ARRAY[live_issues.live_issue_id, parent.id]
           FROM live_issues
           CROSS JOIN LATERAL (
-            SELECT p.id, p.parent_id
+            SELECT p.id, p.parent_id, p.grouped_child
             FROM issues p
             WHERE p.id = live_issues.parent_id
               AND p.company_id = ${companyId}
@@ -4632,16 +4637,18 @@ async function liveDescendantCountMapForIssues(
               AND p.harness_kind IS NULL
             LIMIT 1
           ) parent
+          WHERE NOT live_issues.grouped_child
           UNION ALL
           SELECT
             live_ancestors.live_issue_id,
             live_ancestors.started,
             parent.id,
             parent.parent_id,
+            parent.grouped_child,
             live_ancestors.visited_issue_ids || parent.id
           FROM live_ancestors
           CROSS JOIN LATERAL (
-            SELECT p.id, p.parent_id
+            SELECT p.id, p.parent_id, p.grouped_child
             FROM issues p
             WHERE p.id = live_ancestors.next_parent_id
               AND p.company_id = ${companyId}
@@ -4649,7 +4656,8 @@ async function liveDescendantCountMapForIssues(
               AND p.harness_kind IS NULL
             LIMIT 1
           ) parent
-          WHERE NOT parent.id = ANY(live_ancestors.visited_issue_ids)
+          WHERE NOT live_ancestors.ancestor_grouped_child
+            AND NOT parent.id = ANY(live_ancestors.visited_issue_ids)
         )
       SELECT
         live_ancestors.ancestor_id::text AS "issueId",
@@ -4926,6 +4934,7 @@ async function terminalExplicitBlockersByRoot(
           and(
             eq(issueRelations.companyId, companyId),
             eq(issueRelations.type, "blocks"),
+            relationBlockerCounts(),
             inArray(issueRelations.relatedIssueId, chunk),
             eq(issues.companyId, companyId),
             ne(issues.status, "done"),
@@ -5047,6 +5056,7 @@ function buildBlockerGraphDrizzleSql(
               and ir.type = 'blocks'
               and ir.related_issue_id = w.node_id
               and bi.id <> w.node_id
+              and not (bi.grouped_child and bi.parent_id = w.node_id)
               and bi.status <> 'done'
             limit ${sql.raw(String(walkRowCap))}
           )
@@ -5079,6 +5089,7 @@ function buildBlockerGraphDrizzleSql(
               and ir.type = 'blocks'
               and ir.related_issue_id = w.node_id
               and bi.id <> w.node_id
+              and not (bi.grouped_child and bi.parent_id = w.node_id)
               and bi.status = 'done'
               and ${isDoneBlockerPendingFinalizeSql(companyId, sql`bi.id`, sql`bi.execution_workspace_id`)}
             limit ${sql.raw(String(walkRowCap))}
@@ -5136,8 +5147,9 @@ function buildBlockerGraphDrizzleSql(
           and bi.company_id = ${companyId}::uuid
         inner join reachable_nodes rn
           on rn.node_id = bi.id
-        where bi.status <> 'done'
-          or bi.execution_workspace_id is not null
+        where not (bi.grouped_child and bi.parent_id = en.node_id)
+          and (bi.status <> 'done'
+          or bi.execution_workspace_id is not null)
         union all
         select
           child.parent_id as "issueId",
@@ -5483,6 +5495,7 @@ async function readIssueBlockerAttentionBatch(
           and(
             eq(issueRelations.companyId, companyId),
             sql`${issueRelations.type} = 'blocks'`,
+            relationBlockerCounts(),
             inArray(issueRelations.relatedIssueId, chunk),
             eq(issues.companyId, companyId),
             explicitBlockerCandidateCondition(),
@@ -6423,6 +6436,7 @@ const issueListSelect = {
   visibility: issues.visibility,
   privacyRootIssueId: issues.privacyRootIssueId,
   privacyParentIssueId: issues.privacyParentIssueId,
+  groupedChild: issues.groupedChild,
   title: issues.title,
   titleNeedsGeneration: issues.titleNeedsGeneration,
   description: sql<string | null>`
@@ -7241,6 +7255,7 @@ async function listIssueBlockedInboxAttentionMap(
           and(
             eq(issueRelations.companyId, companyId),
             eq(issueRelations.type, "blocks"),
+            relationBlockerCounts(),
           ),
         ),
       dbOrTx
@@ -11025,6 +11040,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
           and(
             eq(issueRelations.companyId, issue.companyId),
             eq(issueRelations.type, "blocks"),
+            relationBlockerCounts(),
             eq(issueRelations.relatedIssueId, issue.id),
             eq(issues.companyId, issue.companyId),
           ),
@@ -11268,6 +11284,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
           WHERE child.company_id = ${issue.companyId}
             AND child.hidden_at IS NULL
             AND child.harness_kind IS NULL
+            AND child.grouped_child = false
             AND issue_tree.depth < ${maxDepth + 1}
             AND NOT child.id = ANY(issue_tree.path)
         )
@@ -11357,6 +11374,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
               AND blocker.company_id = ${issue.companyId}
               AND blocker.hidden_at IS NULL
               AND blocker.harness_kind IS NULL
+              AND NOT (blocker.grouped_child AND blocker.parent_id IS NOT DISTINCT FROM relation.related_issue_id)
               AND relation.related_issue_id::text IN (${nodeIdValues})
           )
           SELECT *
@@ -11599,6 +11617,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
           and(
             eq(issueRelations.companyId, blockerIssue.companyId),
             eq(issueRelations.type, "blocks"),
+            relationBlockerCounts(),
             eq(issueRelations.issueId, blockerIssueId),
             isNull(issues.conversationAgentId),
           ),
@@ -11725,6 +11744,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
             eq(issues.companyId, parent.companyId),
             eq(issues.parentId, parentIssueId),
             parentAssigneeReadCondition,
+            eq(issues.groupedChild, false),
           ),
         )
         .orderBy(asc(issues.issueNumber), asc(issues.createdAt));
@@ -11888,6 +11908,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
                   eq(issues.privacyParentIssueId, parent.id),
                 ),
             notInArray(issues.status, ["done", "cancelled"]),
+            eq(issues.groupedChild, false),
           ),
         );
       if (childCount >= MAX_CHILD_ISSUES_CREATED_BY_HELPER) {
@@ -12652,6 +12673,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
                 ...(parentAdjustment?.applied && requestedParentId
                   ? [eq(issues.privacyParentIssueId, requestedParentId)]
                   : []),
+                eq(issues.groupedChild, issueData.groupedChild ?? false),
                 isNull(issues.hiddenAt),
                 notInArray(issues.status, ["done", "cancelled"]),
                 gte(
@@ -13712,6 +13734,9 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
         .then((rows: Array<typeof issues.$inferSelect>) => rows[0] ?? null);
       if (!existing) return null;
       assertIssueExpectation(existing, data.expected); // fail fast, before any validation work
+      if (data.groupedChild !== undefined) {
+        throw unprocessable("groupedChild is fixed at creation");
+      }
       let parentAdjustment: IssueParentAdjustment | null = null;
       // A move placed beside its requested parent still inherits that parent's privacy.
       let privacySourceParentId: string | null = null;
@@ -13941,6 +13966,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
             ? await listUnresolvedBlockerIssueIds(
                 dbOrTx,
                 existing.companyId,
+                id,
                 blockedByIssueIds,
               )
             : (dependencyReadiness?.unresolvedBlockerIssueIds ?? []);
