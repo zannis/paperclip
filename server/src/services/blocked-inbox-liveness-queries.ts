@@ -23,6 +23,7 @@ export const blockedInboxGraphIssueSelection = {
   projectId: issues.projectId,
   goalId: issues.goalId,
   parentId: issues.parentId,
+  groupedChild: issues.groupedChild,
   executionRunId: issues.executionRunId,
   executionWorkspaceId: issues.executionWorkspaceId,
   assigneeAgentId: issues.assigneeAgentId,
@@ -282,6 +283,7 @@ export async function loadMissingExplicitBlockerCandidatesById(
       id: issues.id,
       companyId: issues.companyId,
       parentId: issues.parentId,
+      groupedChild: issues.groupedChild,
       identifier: issues.identifier,
       title: issues.title,
       status: issues.status,
@@ -328,6 +330,7 @@ export async function loadBlockedInboxCompanyLivenessFacts(
               bi.id as "id",
               bi.company_id as "companyId",
               bi.parent_id as "parentId",
+              bi.grouped_child as "groupedChild",
               bi.identifier as "identifier",
               bi.title as "title",
               bi.status as "status",
@@ -461,6 +464,7 @@ export async function loadBlockedInboxCompanyLivenessFacts(
                 from ${issues}
                 where ${issues.companyId} = ${companyId}
                   and ${issues.parentId} is not null
+                  and not ${issues.groupedChild}
                   and ${issues.hiddenAt} is null
                   and ${issues.harnessKind} is not null
                   and ${issues.status} not in ('done', 'cancelled')

@@ -14,6 +14,7 @@ export type BlockerAttentionGraphNode = {
   id: string;
   companyId: string;
   parentId: string | null;
+  groupedChild?: boolean;
   identifier: string | null;
   title: string;
   status: string;
@@ -44,6 +45,7 @@ export type BlockerGraphCaps = {
 type MinimalChildNode = {
   id: string;
   parentId: string | null;
+  groupedChild?: boolean;
   status: string;
 };
 
@@ -81,7 +83,7 @@ export function indexBlockerGraphAdjacency(params: {
   const seenChildIds = new Set<string>();
   for (const source of openChildSources) {
     for (const child of source) {
-      if (!child.parentId || child.id === child.parentId) continue;
+      if (!child.parentId || child.id === child.parentId || child.groupedChild) continue;
       if (child.status === "done" || child.status === "cancelled") continue;
       if (seenChildIds.has(child.id)) continue;
       seenChildIds.add(child.id);
@@ -214,12 +216,12 @@ export function explicitBlockerCandidateCondition(tableAlias?: "bi") {
   return sql`(${issues.status} <> 'done' or ${issues.executionWorkspaceId} is not null)`;
 }
 
-/** Canonical open non-hidden child-blocker predicate shared between the probe and BFS. */
+/** Canonical open non-hidden child-blocker predicate shared between the probe and BFS. A grouped child never blocks its parent. */
 export function openChildBlockerCondition(tableAlias?: "child") {
   if (tableAlias) {
-    return sql`${sql.raw(tableAlias)}.hidden_at is null and ${sql.raw(tableAlias)}.status not in ('done', 'cancelled')`;
+    return sql`${sql.raw(tableAlias)}.hidden_at is null and not ${sql.raw(tableAlias)}.grouped_child and ${sql.raw(tableAlias)}.status not in ('done', 'cancelled')`;
   }
-  return sql`${issues.hiddenAt} is null and ${issues.status} not in ('done', 'cancelled')`;
+  return sql`${issues.hiddenAt} is null and not ${issues.groupedChild} and ${issues.status} not in ('done', 'cancelled')`;
 }
 
 /** Canonical live heartbeat-run status predicate shared between the probe and evidence queries. */
@@ -520,6 +522,7 @@ export async function probeBlockedRootsFastPath(
               and ${issueRelations.relatedIssueId} = b.id
               and bi.company_id = ${companyId}
               and ${explicitBlockerCandidateCondition("bi")}
+              and not (bi.grouped_child and bi.parent_id = b.id)
           )
           or exists (
             select 1
