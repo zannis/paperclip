@@ -57,7 +57,8 @@ jobs:
 
   build:
     needs: lookup
-    if: needs.lookup.outputs.reused != 'true'
+    # The fork's image carries no macOS SSH runtime: only upstream builds one.
+    if: needs.lookup.outputs.reused != 'true' && github.repository == 'paperclipai/paperclip'
     runs-on: macos-15
     timeout-minutes: 45
     outputs:
