@@ -99,7 +99,8 @@ test("canary reuse gates both native builds, carries actions:read for source-pro
     ["skipped", "cancelled", "success", "false", false], ["skipped", "skipped", "skipped", undefined, false],
     ["failure", "success", "skipped", undefined, false], ["cancelled", "success", "skipped", undefined, false],
   ]) {
-    assert.equal(runInNewContext(expression, { cancelled: () => false, needs: {
+    // The fork's queue guard reads `github`; upstream's master is the case under test.
+    assert.equal(runInNewContext(expression, { cancelled: () => false, github: { ref: "refs/heads/master", repository: "paperclipai/paperclip" }, needs: {
       admit: { result: admit }, macos_runner_runtime: { result: mac }, reuse_canary_image: { result: reuse, outputs: { reused } },
     } }), expected);
   }

@@ -29,7 +29,8 @@ test("the macOS producer resolves cache hits on Linux without booting macos-15 a
 
   assert.equal(workflow.jobs.build["runs-on"], "macos-15");
   assert.equal(workflow.jobs.build.needs, "lookup");
-  assert.equal(workflow.jobs.build.if, "needs.lookup.outputs.reused != 'true'");
+  // Only upstream builds the macOS runtime; the fork's image carries none.
+  assert.equal(workflow.jobs.build.if, "needs.lookup.outputs.reused != 'true' && github.repository == 'paperclipai/paperclip'");
   const steps = workflow.jobs.build.steps;
   assert.equal(steps.find(step => step.uses?.startsWith("actions/setup-node@")).with["node-version"], "24.21.0");
   assert.equal(steps.some(step => step.uses?.startsWith("actions/download-artifact@")), false);
