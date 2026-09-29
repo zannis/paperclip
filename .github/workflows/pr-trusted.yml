@@ -164,9 +164,11 @@ jobs:
       # workflow, and Dependabot when the lockfile bytes come from a verified
       # Dependabot commit. Run the policy from the current base-branch tip so a
       # pull request cannot rewrite the check that judges it.
+      # The fork's patch queue has no lockfile refresh job (that runs on master
+      # only), so a PR into it must carry its own lockfile.
       - name: Block untrusted lockfile edits
         id: lockfile_writer
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && github.base_ref != 'patches/onlybots'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
