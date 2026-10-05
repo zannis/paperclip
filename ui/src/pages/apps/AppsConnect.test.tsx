@@ -291,7 +291,7 @@ describe("AppsConnect Antigravity routing and branding", () => {
     expect(host.textContent).not.toContain("Buffer sign-in is unavailable");
   });
 
-  it("tells the operator on the key step that TypeSafe receives submitted content", async () => {
+  it("tells the operator beside the key field that TypeSafe receives submitted content", async () => {
     const typesafe = getConnectableAppDefinition("typesafe")!;
     vi.mocked(toolsApi.listGallery).mockResolvedValue({
       apps: [typesafe],
