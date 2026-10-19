@@ -39,6 +39,7 @@ import { registerObsoletePolicyReviewWork } from "./native-runtime/obsolete-poli
 import { registerCancelledWorkspacePreservationWork } from "./native-runtime/native-failed-workspace-recovery.js";
 import { readUpgradeReadiness } from "./heartbeat/upgrade-readiness.js";
 import { DELIVERY_QUEUES } from "./delivery-work-notifications.js";
+import { assertManagedAiGateReachesRemoteTarget } from "./managed-ai-gate-settings.js";
 import { writeExecutionControl } from "./execution-control-notifications.js";
 import { readFreshWorkspaceReadiness, verifyRetryWorkspace, type ContinuationReadiness } from "./fresh-workspace-continuation.js";
 import { settleFailedNativeRecoveryPreparation } from "./native-runtime/native-recovery-preparation-failure.js";
@@ -3590,6 +3591,17 @@ export function heartbeatService(
         } catch (error) {
           throw classifyManagedProjectAuthFailure(error, agent.id);
         }
+        // The gate seeded into the private config dir was checked against this
+        // server, because the execution target is only known here. A remote
+        // target stages that config dir into its sandbox but nothing else from
+        // the host, so re-assert the carried hooks now. Outside the catch
+        // above on purpose: an unreachable gate is not a project-auth conflict,
+        // and it must fail with its own message.
+        if (executionTarget?.kind === "remote" && managedAiRuntime.gate)
+          assertManagedAiGateReachesRemoteTarget({
+            hookCommands: managedAiRuntime.gate.hookCommands,
+            environmentName: selectedEnvironmentForConfig?.name ?? null,
+          });
       }
       const remoteExecution = realizationResult.remoteExecution;
       if (nativeChatWorkspaceScope && materializeNativeChatWorktree) {
