@@ -13,14 +13,16 @@ const execFileAsync = promisify(execFile);
  *
  * The entrypoint must support two deployment shapes with one image:
  *  - Docker Compose: container starts as root, remaps the node user to
- *    USER_UID/USER_GID and drops privileges via gosu.
+ *    USER_UID/USER_GID and drops privileges via setpriv.
  *  - Kubernetes restricted PodSecurity / OpenShift arbitrary UIDs: the
- *    container starts non-root, where neither the remap nor gosu can work,
+ *    container starts non-root, where neither the remap nor setpriv can work,
  *    so the command must be exec'd directly (with a warning on mismatch).
  *
- * The system commands (id, usermod, groupmod, chown, gosu) are stubbed via
+ * The system commands (id, usermod, groupmod, chown, getent, setpriv) are stubbed via
  * PATH so the branching logic runs unmodified on any host.
  */
+
+const SETPRIV_NODE = "setpriv --reuid=node --regid=1000 --init-groups echo ENTRYPOINT-CMD-RAN";
 
 const ENTRYPOINT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "scripts", "docker-entrypoint.sh");
 
@@ -76,7 +78,15 @@ function installStubs(ids: StubOptions) {
       `esac`,
     ].join("\n"),
   );
-  writeStub("gosu", `echo "gosu $*" >> "${logFile}"\nshift\nexec "$@"`);
+  writeStub(
+    "setpriv",
+    [
+      `echo "setpriv $*" >> "${logFile}"`,
+      `echo "setpriv-home $HOME" >> "${logFile}"`,
+      `while [ $# -gt 0 ]; do case "$1" in --*) shift ;; *) break ;; esac; done`,
+      `exec "$@"`,
+    ].join("\n"),
+  );
   const nodeHome = ids.nodeHome === undefined ? "/paperclip" : ids.nodeHome;
   writeStub(
     "getent",
@@ -104,18 +114,27 @@ afterEach(() => {
 });
 
 describe("docker-entrypoint.sh", () => {
-  it("keeps the root-start gosu flow with default UID/GID (Docker Compose)", async () => {
+  it("keeps the root-start privilege drop with default UID/GID (Docker Compose)", async () => {
     installStubs({ uid: 0, gid: 0 });
 
     const { stdout, calls } = await runEntrypoint();
 
     expect(stdout).toContain("ENTRYPOINT-CMD-RAN");
-    expect(calls).toContain("gosu node echo ENTRYPOINT-CMD-RAN");
+    expect(calls).toContain(SETPRIV_NODE);
     expect(calls).not.toContain("usermod");
     expect(calls).not.toContain("chown");
   });
 
-  it("remaps the node user and chowns /paperclip before gosu when root requests a different UID/GID", async () => {
+  it("never uses gosu and sets HOME from the node passwd entry", async () => {
+    installStubs({ uid: 0, gid: 0 });
+
+    const { calls } = await runEntrypoint({ HOME: "/elsewhere" });
+
+    expect(calls).not.toContain("gosu");
+    expect(calls).toContain("setpriv-home /paperclip");
+  });
+
+  it("remaps the node user and chowns /paperclip before dropping privileges when root requests a different UID/GID", async () => {
     // The stubbed node uid stays 1000 while the stat probe reports the old
     // ownership, modelling the post-remap mismatch that must trigger chown.
     installStubs({ uid: 0, gid: 0, homeMismatch: true });
@@ -126,7 +145,7 @@ describe("docker-entrypoint.sh", () => {
     expect(calls).toContain("usermod -o -u 1001 node");
     expect(calls).toContain("groupmod -o -g 1001 node");
     expect(calls).toContain(`chown -R node:node ${stubDir}`);
-    expect(calls).toContain("gosu node echo ENTRYPOINT-CMD-RAN");
+    expect(calls).toContain(SETPRIV_NODE);
   });
 
   it("moves the app home away during the remap so usermod does not walk it", async () => {
@@ -214,10 +233,10 @@ describe("docker-entrypoint.sh", () => {
     expect(calls).not.toContain("usermod");
     expect(calls).not.toContain("groupmod");
     expect(calls.includes(`chown -R node:node ${stubDir}`)).toBe(homeMismatch);
-    expect(calls).toContain("gosu node echo ENTRYPOINT-CMD-RAN");
+    expect(calls).toContain("setpriv --reuid=node --regid=1001 --init-groups echo ENTRYPOINT-CMD-RAN");
   });
 
-  it("chowns a root-owned home before gosu even with the default UID/GID (fresh volume mount)", async () => {
+  it("chowns a root-owned home before dropping privileges even with the default UID/GID (fresh volume mount)", async () => {
     // A freshly mounted volume arrives root-owned and shadows the image's
     // build-time chown; with no remap requested the old entrypoint dropped
     // privileges onto an unwritable home and the server crashed on its
@@ -229,7 +248,7 @@ describe("docker-entrypoint.sh", () => {
     expect(stdout).toContain("ENTRYPOINT-CMD-RAN");
     expect(calls).toContain(`chown -R node:node ${stubDir}`);
     expect(calls).not.toContain("usermod");
-    expect(calls).toContain("gosu node echo ENTRYPOINT-CMD-RAN");
+    expect(calls).toContain(SETPRIV_NODE);
   });
 
   it("repairs ownership on a GID-only remap (stale group on persisted descendants)", async () => {
@@ -247,7 +266,7 @@ describe("docker-entrypoint.sh", () => {
     const { calls } = await runEntrypoint({ PAPERCLIP_HOME: stubDir });
 
     expect(calls).not.toContain("chown");
-    expect(calls).toContain("gosu node echo ENTRYPOINT-CMD-RAN");
+    expect(calls).toContain(SETPRIV_NODE);
   });
 
   it("honours PAPERCLIP_HOME for the ownership probe", async () => {
@@ -294,6 +313,7 @@ describe("docker-entrypoint.sh", () => {
       expect(calls).toContain(`find-shallow ${stubDir}`);
       expect(calls).toContain(`find-full ${stubDir}`);
       expect(calls).not.toContain("chown");
+      expect(calls).toContain("setpriv --reuid=node --regid=1000 --init-groups sh -c");
       expect(readFileSync(marker(), "utf8")).toBe("v1 1000:1000\n");
     });
 

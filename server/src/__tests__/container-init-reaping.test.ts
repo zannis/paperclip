@@ -81,7 +81,7 @@ describe("server image init", () => {
     }
   });
 
-  it("keeps the entrypoint in the exec chain so UID remapping and gosu still run", () => {
+  it("keeps the entrypoint in the exec chain so UID remapping and the privilege drop still run", () => {
     // tini must wrap docker-entrypoint.sh, not replace it -- the entrypoint is
     // what remaps the node UID/GID and repairs volume ownership before exec'ing.
     for (const line of entrypoints(dockerfile)) {

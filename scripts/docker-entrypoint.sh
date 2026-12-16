@@ -14,7 +14,7 @@ PUID=${USER_UID:-1000}
 PGID=${USER_GID:-1000}
 
 # Without root we can neither remap the node user (usermod/groupmod/chown)
-# nor switch users (gosu needs CAP_SETUID/CAP_SETGID), so exec directly.
+# nor switch users (setpriv needs CAP_SETUID/CAP_SETGID), so exec directly.
 # This covers Kubernetes restricted PodSecurity (runAsNonRoot + runAsUser)
 # as well as platforms that assign arbitrary UIDs (e.g. OpenShift); for the
 # latter a UID/GID mismatch is unfixable here, so warn instead of letting
@@ -41,6 +41,14 @@ fi
 #
 # The placeholder embeds the original home, so a boot that stops between the
 # two usermod -d calls is repaired on the next start of the same container.
+# Not gosu: its Go all-threads setuid can spin forever at startup on some hosts.
+# HOME from the passwd entry, as gosu set it.
+exec_as_node() {
+    HOME="$(getent passwd node | cut -d: -f6)"
+    export HOME
+    exec setpriv --reuid=node --regid="$(id -g node)" --init-groups "$@"
+}
+
 remap_home_prefix="/nonexistent/paperclip-uid-remap"
 node_home="$(getent passwd node 2>/dev/null | cut -d: -f6 || true)"
 case "$node_home" in
@@ -144,9 +152,9 @@ if [ -d "$home_dir" ]; then
         # (root-squashed network mounts included). Best effort: a read-only
         # home only costs a full probe on the next boot.
         # shellcheck disable=SC2016 # $1/$2 expand in the inner shell
-        gosu node sh -c 'printf "%s\n" "$1" > "$2"' sh "$expected_marker" "$ownership_marker" 2>/dev/null || true
+        (exec_as_node sh -c 'printf "%s\n" "$1" > "$2"' sh "$expected_marker" "$ownership_marker") 2>/dev/null || true
     fi
 fi
 
 log "starting app as node"
-exec gosu node "$@"
+exec_as_node "$@"
