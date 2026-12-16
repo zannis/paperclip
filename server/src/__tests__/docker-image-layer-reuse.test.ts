@@ -283,7 +283,7 @@ it("avoids RUN and non-linked COPY after entrypoint setup in production so cache
 it("verifies provider-pack access in runner-provider-pack and copies all four pack layers with --link before /app", () => {
   const pack = stageBody("runner-provider-pack");
   const copy = pack.indexOf("cp -a /runner-artifacts/provider-pack/. /provider-pack/");
-  const readabilityCheck = pack.indexOf("gosu 65534:65534");
+  const readabilityCheck = pack.indexOf("setpriv --reuid=65534 --regid=65534");
   const split = pack.indexOf("mv \"$1\" \"/provider-pack-large/$1\"");
   const timestamps = pack.indexOf("find /provider-pack-large -exec touch -h -d @0 {} +");
   expect(copy).toBeGreaterThanOrEqual(0);
