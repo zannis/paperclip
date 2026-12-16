@@ -137,8 +137,8 @@
       "@anthropic-ai/claude-agent-sdk-linux-arm64-musl",
       "@anthropic-ai/claude-agent-sdk-linux-x64-musl",
       "opencode-linux-arm64-musl",
-      "opencode-linux-x64-musl",
-      "opencode-linux-x64-baseline-musl"
+      "opencode-linux-x64-baseline-musl",
+      "opencode-linux-x64-musl"
     ]
   }
 }
