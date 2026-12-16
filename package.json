@@ -132,6 +132,13 @@
       "@codemirror/state": "^6.7.2",
       "@codemirror/view": "^6.43.11",
       "@lezer/common": "^1.5.2"
-    }
+    },
+    "ignoredOptionalDependencies": [
+      "@anthropic-ai/claude-agent-sdk-linux-arm64-musl",
+      "@anthropic-ai/claude-agent-sdk-linux-x64-musl",
+      "opencode-linux-arm64-musl",
+      "opencode-linux-x64-musl",
+      "opencode-linux-x64-baseline-musl"
+    ]
   }
 }

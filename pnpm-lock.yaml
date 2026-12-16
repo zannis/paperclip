@@ -1454,19 +1454,9 @@ packages:
     cpu: [x64]
     os: [darwin]
 
-  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.286':
-    resolution: {integrity: sha512-fG8Cqx53jkFyEL86ETA0tdLH3p06yFQKHcoxnMpiU+VmJ5g6uGFhsUZbJ6gFvuT3EgyMcNI2kZwhCCDF/DTnpQ==}
-    cpu: [arm64]
-    os: [linux]
-
   '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.286':
     resolution: {integrity: sha512-3h+WWGek9beZ6i1qbIjjwYEFbs46D6qumjSBc6cLsEvnufcoi7mc0iBwbFSh9yRb3upxoi4ZTJdl53T3gLTdUQ==}
     cpu: [arm64]
-    os: [linux]
-
-  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.286':
-    resolution: {integrity: sha512-WeO/wG2uPh95BhOQi1IsIECdW5gJgC1Q9xtGw4RjV04it1fBMAbUe7aVwP4DQgH8PHnmduA7dRnLtbnZnrGsjg==}
-    cpu: [x64]
     os: [linux]
 
   '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.286':
@@ -7966,28 +7956,13 @@ packages:
     cpu: [x64]
     os: [darwin]
 
-  opencode-linux-arm64-musl@1.18.34:
-    resolution: {integrity: sha512-3iCUYcJ0a6z4QjqgpCCA0G0cJHCNiJSg6zxUz9nQZvQ8tAJH0fgrI8Qu5E3RuRvFwk75oOQL8iHBW5cD3Pwrrw==}
-    cpu: [arm64]
-    os: [linux]
-
   opencode-linux-arm64@1.18.34:
     resolution: {integrity: sha512-ZSjqcH0MEbAzLEmkRC9Aop1PbWZxe2NuKONAE/x8MRQdjKdOepX7M50UpjbsNoiLMkP584Z98Mg4a42fJhouvA==}
     cpu: [arm64]
     os: [linux]
 
-  opencode-linux-x64-baseline-musl@1.18.34:
-    resolution: {integrity: sha512-LXNBBe4MBKwa1msQdVdKdr6J48zW4zC05h++6n9a2vwrm9zUQR5n7ZcS6qvVnEprl/qSBx9JTTZbkRrB4FIezQ==}
-    cpu: [x64]
-    os: [linux]
-
   opencode-linux-x64-baseline@1.18.34:
     resolution: {integrity: sha512-StWC81sqAGzsig602U6xui3t0Y/kJtZRmJd+H1xYTY7zVLIZ4Iucb1Wp0no6A7/sDj6VqtFKdL718usH92sHBA==}
-    cpu: [x64]
-    os: [linux]
-
-  opencode-linux-x64-musl@1.18.34:
-    resolution: {integrity: sha512-PigrBoMSnozys5C5ls8YZTrUPNNN1AhbySib7yJETkqGRUFOkg1Z1eTUnz9dXJRXshWA4n15dOVo+Sqx1FYPIg==}
     cpu: [x64]
     os: [linux]
 
@@ -9286,6 +9261,13 @@ packages:
   zwitch@2.0.4:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
 
+ignoredOptionalDependencies:
+  - '@anthropic-ai/claude-agent-sdk-linux-arm64-musl'
+  - '@anthropic-ai/claude-agent-sdk-linux-x64-musl'
+  - opencode-linux-arm64-musl
+  - opencode-linux-x64-baseline-musl
+  - opencode-linux-x64-musl
+
 snapshots:
 
   '@adobe/css-tools@4.5.0': {}
@@ -9432,13 +9414,7 @@ snapshots:
   '@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.286':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.286':
-    optional: true
-
   '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.286':
-    optional: true
-
-  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.286':
     optional: true
 
   '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.286':
@@ -9459,9 +9435,7 @@ snapshots:
       '@anthropic-ai/claude-agent-sdk-darwin-arm64': 0.3.286
       '@anthropic-ai/claude-agent-sdk-darwin-x64': 0.3.286
       '@anthropic-ai/claude-agent-sdk-linux-arm64': 0.3.286
-      '@anthropic-ai/claude-agent-sdk-linux-arm64-musl': 0.3.286
       '@anthropic-ai/claude-agent-sdk-linux-x64': 0.3.286
-      '@anthropic-ai/claude-agent-sdk-linux-x64-musl': 0.3.286
       '@anthropic-ai/claude-agent-sdk-win32-arm64': 0.3.286
       '@anthropic-ai/claude-agent-sdk-win32-x64': 0.3.286
 
@@ -9474,9 +9448,7 @@ snapshots:
       '@anthropic-ai/claude-agent-sdk-darwin-arm64': 0.3.286
       '@anthropic-ai/claude-agent-sdk-darwin-x64': 0.3.286
       '@anthropic-ai/claude-agent-sdk-linux-arm64': 0.3.286
-      '@anthropic-ai/claude-agent-sdk-linux-arm64-musl': 0.3.286
       '@anthropic-ai/claude-agent-sdk-linux-x64': 0.3.286
-      '@anthropic-ai/claude-agent-sdk-linux-x64-musl': 0.3.286
       '@anthropic-ai/claude-agent-sdk-win32-arm64': 0.3.286
       '@anthropic-ai/claude-agent-sdk-win32-x64': 0.3.286
 
@@ -16248,11 +16220,8 @@ snapshots:
       opencode-darwin-x64: 1.18.34
       opencode-darwin-x64-baseline: 1.18.34
       opencode-linux-arm64: 1.18.34
-      opencode-linux-arm64-musl: 1.18.34
       opencode-linux-x64: 1.18.34
       opencode-linux-x64-baseline: 1.18.34
-      opencode-linux-x64-baseline-musl: 1.18.34
-      opencode-linux-x64-musl: 1.18.34
       opencode-windows-arm64: 1.18.34
       opencode-windows-x64: 1.18.34
       opencode-windows-x64-baseline: 1.18.34
@@ -16266,19 +16235,10 @@ snapshots:
   opencode-darwin-x64@1.18.34:
     optional: true
 
-  opencode-linux-arm64-musl@1.18.34:
-    optional: true
-
   opencode-linux-arm64@1.18.34:
     optional: true
 
-  opencode-linux-x64-baseline-musl@1.18.34:
-    optional: true
-
   opencode-linux-x64-baseline@1.18.34:
-    optional: true
-
-  opencode-linux-x64-musl@1.18.34:
     optional: true
 
   opencode-linux-x64@1.18.34:
