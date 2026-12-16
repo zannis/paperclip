@@ -3,7 +3,7 @@ FROM node:24.24.0-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b
 ARG USER_UID=1000
 ARG USER_GID=1000
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates gosu curl git wget ripgrep python3 tini lsof procps \
+  && apt-get install -y --no-install-recommends ca-certificates curl git wget ripgrep python3 tini lsof procps \
   && rm -rf /var/lib/apt/lists/* \
   && corepack enable
 
@@ -26,8 +26,8 @@ RUN set -eu; \
     printf '%s  tailscale.tgz\n' "$digest" > tailscale.sha256; \
     sha256sum -c tailscale.sha256; \
     tar -xzf tailscale.tgz --strip-components=1; \
-    gosu node /out/tailscale version; \
-    gosu node /out/tailscaled --version
+    setpriv --reuid=node --regid=node --init-groups env HOME=/home/node /out/tailscale version; \
+    setpriv --reuid=node --regid=node --init-groups env HOME=/home/node /out/tailscaled --version
 COPY docker/tailscale.LICENSE /out/LICENSE
 
 # GitHub CLI from its upstream release, pinned by version and checksum.
@@ -47,7 +47,7 @@ RUN set -eu; \
     printf '%s  gh.tgz\n' "$digest" > gh.sha256; \
     sha256sum -c gh.sha256; \
     tar -xzf gh.tgz --strip-components=1; \
-    gosu node /out/bin/gh --version
+    setpriv --reuid=node --regid=node --init-groups env HOME=/home/node /out/bin/gh --version
 
 FROM base AS runner-lockfile
 WORKDIR /runner-lockfile
@@ -410,7 +410,7 @@ RUN --mount=type=bind,from=runner-artifacts,target=/runner-artifacts \
     echo "Skipping remote provider pack: supply a full PAPERCLIP_BUILD_COMMIT to enable remote OpenCode/ACPX execution"; \
   fi \
   && if [ -f /provider-pack/provider-pack.json ]; then \
-    gosu 65534:65534 node -e 'const fs = require("node:fs"); const path = require("node:path"); const root = "/provider-pack"; const stat = fs.lstatSync(path.join(root, "provider-pack.json")); if (stat.uid !== 0 || stat.gid !== 0) process.exit(1); const manifest = JSON.parse(fs.readFileSync(path.join(root, "provider-pack.json"), "utf8")); for (const artifact of Object.values(manifest.payload.artifacts)) fs.readFileSync(path.join(root, artifact.path)); fs.accessSync(path.join(root, manifest.payload.artifacts.nodeCommand.path), fs.constants.X_OK); if (fs.existsSync("/provider-pack-transport/provider-pack.archive.json")) { const receipt = JSON.parse(fs.readFileSync("/provider-pack-transport/provider-pack.archive.json", "utf8")); if (Array.isArray(receipt.files)) { fs.accessSync("/provider-pack-transport/provider-pack.archives/overlay.tar.zst", fs.constants.R_OK); for (let i = 0; i < receipt.files.length; i++) fs.accessSync(path.join("/provider-pack-transport/provider-pack.archives", `${i}.tar.zst`), fs.constants.R_OK); } }'; \
+    setpriv --reuid=65534 --regid=65534 --clear-groups node -e 'const fs = require("node:fs"); const path = require("node:path"); const root = "/provider-pack"; const stat = fs.lstatSync(path.join(root, "provider-pack.json")); if (stat.uid !== 0 || stat.gid !== 0) process.exit(1); const manifest = JSON.parse(fs.readFileSync(path.join(root, "provider-pack.json"), "utf8")); for (const artifact of Object.values(manifest.payload.artifacts)) fs.readFileSync(path.join(root, artifact.path)); fs.accessSync(path.join(root, manifest.payload.artifacts.nodeCommand.path), fs.constants.X_OK); if (fs.existsSync("/provider-pack-transport/provider-pack.archive.json")) { const receipt = JSON.parse(fs.readFileSync("/provider-pack-transport/provider-pack.archive.json", "utf8")); if (Array.isArray(receipt.files)) { fs.accessSync("/provider-pack-transport/provider-pack.archives/overlay.tar.zst", fs.constants.R_OK); for (let i = 0; i < receipt.files.length; i++) fs.accessSync(path.join("/provider-pack-transport/provider-pack.archives", `${i}.tar.zst`), fs.constants.R_OK); } }'; \
   fi \
   && if [ -f /provider-pack-transport/provider-pack.archive.json ]; then \
     node -e 'for (const [index, file] of require("/provider-pack-transport/provider-pack.archive.json").files.entries()) if (!file.path.startsWith("dist/")) console.log(index)' > /tmp/stable-archives \
@@ -492,10 +492,10 @@ RUN echo "cli-tools-epoch: ${CLI_TOOLS_CACHE_EPOCH}" \
 
 COPY --from=tailscale-client /out/tailscale /out/tailscaled /usr/local/bin/
 COPY --from=tailscale-client /out/LICENSE /usr/local/share/licenses/tailscale/LICENSE
-RUN gosu node tailscale version && gosu node tailscaled --version
+RUN setpriv --reuid=node --regid=node --init-groups env HOME=/home/node tailscale version && setpriv --reuid=node --regid=node --init-groups env HOME=/home/node tailscaled --version
 COPY --from=gh-client /out/bin/gh /usr/local/bin/gh
 COPY --from=gh-client /out/LICENSE /usr/local/share/licenses/gh/LICENSE
-RUN gosu node gh --version
+RUN setpriv --reuid=node --regid=node --init-groups env HOME=/home/node gh --version
 # rtk (github.com/rtk-ai/rtk): token-compressing CLI proxy for the harness
 # CLIs above. Version-pinned in its own layer so it never rides the weekly
 # epoch bust. The release tarball is verified against the per-arch SHA-256

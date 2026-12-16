@@ -206,7 +206,8 @@ describe("Standard image remote provider pack", () => {
     expect(runner).toMatch(/build-provider-pack\.mjs \/out\/provider-pack;[\s\S]*chmod -R a\+rX \/out;/);
     expect(pack).not.toContain("chmod");
     expect(production).not.toMatch(/chmod -R [^\n]*\/opt\/paperclip-runner\/provider-pack/);
-    expect(pack).toContain("gosu 65534:65534 node");
+    expect(pack).toContain("setpriv --reuid=65534 --regid=65534 --clear-groups node");
+    expect(dockerfile).not.toContain("gosu");
     expect(pack).toContain("Object.values(manifest.payload.artifacts)");
     expect(production).toContain("PAPERCLIP_RUNNER_REMOTE_PROVIDER_PACK_PATH=/opt/paperclip-runner/provider-pack");
     expect(workflow).toMatch(/^\s*target: production$/m);
