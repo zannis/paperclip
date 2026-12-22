@@ -31,7 +31,7 @@ Local recovery references:
 | Fork review CI guard | Deployed baseline; keep upstream-owned automation scoped to upstream |
 | RTK Docker integration | Deployed baseline; upstream PR #12349 closed without merge |
 | Bundled git-install packaging | Deployed preparation of server/UI, catalogs and workspace dependencies |
-| Claude SDK plugin loading | Deployed ACPX patches and their lockfile hashes |
+| Claude SDK plugin loading | Deployed ACPX patches and their lockfile hashes. Since December 16, 2026 the plugin hunks (`ACPX_CLAUDE_PLUGIN_DIRS` → `claudeCode.options.plugins`) sit on upstream's `patches/acpx@0.22.0.patch`; the 0.12.0 and 0.13.1 patches are gone |
 | Codex MCP HTTP headers | Deployed baseline. Upstream now writes `http_headers` itself, so only the rtk half remains: `AGENTS.md` and `RTK.md` are copied into managed Codex homes and kept out of the sandbox sync allowlist |
 | Runtime API probe and exit diagnostics | Deployed baseline; upstream PR #12886 remains open |
 | Zombie-aware liveness | Deployed supervisor/restart changes plus later recovery/watchdog corrections |
@@ -53,7 +53,7 @@ Local recovery references:
 | Fork image publishing | `docker.yml` also triggers on pushes to `patches/onlybots`; only `zannis/paperclip` builds that ref, publishing the multi-arch (amd64, arm64) production image as `ghcr.io/zannis/paperclip:sha-<short>` with upstream's OCI and schema labels. The full-SHA tag and standard-image attestation stay upstream-master-only; upstream has retired the cloud image build. Fork-only, not proposed upstream |
 | Anthropic SDK refresh | Retired October 16, 2026: upstream `v2026.1012.0` overrides `claude-agent-sdk` to 0.3.286, past the patch's 0.3.283 |
 | Lockfile in queue PRs | `pr-trusted.yml`'s "Block manual lockfile edits" skips PRs into `patches/onlybots`: upstream's lockfile refresh runs on `master` only, so a queue PR that changes dependencies carries its own `pnpm-lock.yaml` instead of a direct sync commit after merge. `pr.yml` calls the fork's own `pr-trusted.yml`, not upstream's `master` copy, so this and every other queue change to the checks takes effect. |
-| Claude ACP pin and npm overrides | `@agentclientprotocol/claude-agent-acp` 0.73.0 → 0.81.2 (its patch ported), keeping upstream's `claude-agent-sdk` override (0.3.286 since October 16, 2026), with the runner's qualified command digest and dependency bindings. The published CLI package now carries every nested pnpm override as an npm `overrides` entry: the managed install is an npm install, so without them it resolved claude-agent-acp's own SDK declaration (0.3.257 under 0.73.0) and codex-acp's own Codex range. npm refuses an override keyed on a direct dependency unless it is pinned to the override's exact version, so codex-local pins codex-acp `1.6.2` and the generator refuses a mismatch. The git installer writes those overrides into the staged payload's own `package.json` before `npm install`, since npm honours overrides only from the root project. |
+| Claude ACP pin and npm overrides | `@agentclientprotocol/claude-agent-acp` 0.73.0 → 0.81.2 (its patch ported), keeping upstream's `claude-agent-sdk` override (0.3.286 since October 16, 2026, 0.3.328 since December 16, 2026), with the runner's qualified command digest and dependency bindings. The published CLI package now carries every nested pnpm override as an npm `overrides` entry: the managed install is an npm install, so without them it resolved claude-agent-acp's own SDK declaration (0.3.257 under 0.73.0) and codex-acp's own Codex range. npm refuses an override keyed on a direct dependency unless it is pinned to the override's exact version, so codex-local pins codex-acp `1.6.2` and the generator refuses a mismatch. The git installer writes those overrides into the staged payload's own `package.json` before `npm install`, since npm honours overrides only from the root project. |
 | Commit trailers left to repository conventions | The bundled `paperclip` skill no longer tells agents they MUST add `Co-Authored-By: Paperclip`; it defers to the repository's and operator's commit conventions. Deployments that forbid generated-by trailers refused every agent commit that obeyed it. The bullet is rewritten in place, not removed, so the capability inventory's line-numbered heading ids stay valid. The frozen `skills-releases/paperclip/*` snapshots are left as they are: they are seeded per company and checked against that snapshot at startup. Fork-only |
 
 ## Completed fixes and exclusions
@@ -317,6 +317,84 @@ On the rebased tip, with Node 26.5.0 and pnpm 9.15.4: the frozen install,
 targeted suites for every resolved conflict (37 files, 2302 tests), the
 runner and adapter projects, and the packaging script tests. The full
 `pnpm test:run` and the serialized server suite were not run.
+
+## Upstream update (December 16, 2026)
+
+The queue moved from upstream `v2026.1106.0` to `master` at `49db1aba21`
+(4324 upstream commits; it contains the release tag `v2026.1214.0`). The
+procedure above targets `upstream/master`, and releases are now tagged on
+`master`, so no release branch was skipped. The old queue tip `05be0e7e85` is
+anchored at the local branch `backup/onlybots-before-rebase-20261216`. The two
+fork commits merged after it (#34, the musl ignore-list order, and #35, the
+BuildKit mirror) were replayed on top. Of 86 commits, 81 remain: four are
+retired and one is held out. These resolutions need review:
+
+- **Retired.** The sandbox setup env patch (#27): upstream `1a9ef40aa4`
+  (#25479) gives remote setup commands only the run's own environment plus an
+  allowlist of server settings. The stateless MCP patch (#31): upstream
+  `267983356c` (#21140) negotiates 2026-07-28 with `server/discover`, saves the
+  version on the connection and handles `input_required` and -32602. The
+  queue's acpx patch record: upstream `abc270ee4c` (#18325) no longer binds the
+  acpx patch hash into the Cursor, Pi and Copilot profiles, and `ff8ec41e6a`
+  (#20770) removed the attested 0.13.1 patch. The watchdog import test
+  (`730cbcaac7`) touched only a suite upstream deleted in `4553c2396b`.
+- **Held out: warm sandbox reclaim (#25).** Upstream built its own warm
+  sandbox expiry (`warm-sandbox-expiry.ts`, `sandbox-stop-and-retain.ts`):
+  stop-and-retain after the warm window, resumed by the next run. #25's
+  stopped-lease lifecycle, Kubernetes kept-PVC suspend and self-close destroy
+  overlap it in 35 conflicts. Porting it onto upstream's lifecycle, or retiring
+  it, is a decision; the candidate does not carry it.
+- **Claude SDK plugin loading.** Upstream moved ACPX to 0.22.0 and removed the
+  0.12.0 and 0.13.1 patches. The plugin hunks were rebuilt on the pristine
+  0.22.0 package over upstream's 0.22.0 patch; only the acpx hash changed in the
+  lockfile.
+- **Claude ACP pin.** claude-agent-acp stays 0.81.2. Upstream's new 0.73.0
+  patch hunks were applied to the pristine 0.81.2 package; two of them are
+  already in 0.81.2. The SDK override takes upstream's 0.3.328 and the Codex
+  pin upstream's 0.177.4. The command digest stays the installed 0.81.2
+  entrypoint's (`ecfa6ff9…`); zod resolves to 4.6.7 under upstream's floor.
+- **Migration renumbering.** Upstream added 0375–0552. The lane task primitives
+  and grouped children migrations moved from 0375–0377 to 0553–0555, snapshots
+  rebuilt as before. Upstream's new compatibility check refuses 0553 and 0554
+  without a `paperclip:migration-compat` header. Both carry one now, and
+  `client.ts` maps their pre-header hashes to the new files, so a database that
+  ran them as 0375–0376 still records them as applied. 0555 is byte-identical.
+- **Runtime API probe.** Upstream points the runner PRP origin at the local
+  listener, so the probe no longer re-points it. The probe still validates
+  `PAPERCLIP_API_URL` for spawned agents.
+- **Zombie-aware liveness.** Upstream judges lost processes with an owner
+  prover. Its probe for run processes now treats a zombie, and a group of only
+  zombies, as gone. The zombie case in the active-run watchdog suite is gone
+  with that suite.
+- **Infrastructure termination recovery.** Re-applied onto upstream's recovery
+  service. A pre-dispatch environment-provider failure keeps upstream's
+  handling; the provider quota wait keeps its `providerQuotaRetryNotBefore` key.
+- **Watchdog recovery audit.** Upstream moved the withdraw wake into
+  `withdrawIssueThreadInteractionAndNotify`, which now carries the watchdog
+  origin. An incomplete subtree scan is refused like a stale one. Upstream
+  deleted `task-watchdogs-scheduler.test.ts`; the queue keeps its version.
+- **Internal operation surfaces and grouped children.** Attention moved into
+  `attention-feed-presentation.ts`; its issue summaries and blocker edges carry
+  both filters there. The live-descendant count stops at grouped children in
+  upstream's lateral-join form.
+- **Remote MCP header policy.** The gateway's new task paths use the shared
+  `readHeaderPolicy` and `normalizeCallerHeaders`; error redaction reads the
+  resolved credentials. The playbook paragraphs it edited were removed
+  upstream.
+- **Docker.** Upstream added `gosu` calls in its Tailscale and GitHub CLI
+  stages; they use `setpriv` now. The fork guard joins upstream's
+  `build-and-push` condition. The fork's publish path through upstream's new
+  `admit` and `macos_runner_runtime` jobs is untested.
+- **Serialized imports.** Upstream's new route tests resolved
+  `vi.importActual` concurrently; they now await one at a time, and the
+  returned tuples are `as const`.
+
+On the rebased tip, with Node 26.5.0 and pnpm 9.15.4: the frozen install,
+`pnpm build` (including the Rust runner), `pnpm -r typecheck` and
+`check:migrations` pass, and the Docker lockfile refresh leaves the tree clean.
+The test files the queue touches pass apart from the restore log checks, which
+need GNU `stat`. The full `pnpm test:run` and the serialized server suite were
+not run.
 
 ## Queue CI repair (October 5, 2026)
 
