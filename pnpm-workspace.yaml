@@ -75,3 +75,13 @@ overrides:
   "@azure/msal-node@<7.1.0": "^7.1.0"
   "form-data@>=4.0.0 <4.0.6": "^4.0.6"
   "better-auth>drizzle-kit": "-"
+
+# Keep in sync with package.json#pnpm.ignoredOptionalDependencies. The image
+# and its provider pack run only on glibc, and these musl builds declare no
+# `libc` field that `supportedArchitectures` could filter on.
+ignoredOptionalDependencies:
+  - "@anthropic-ai/claude-agent-sdk-linux-arm64-musl"
+  - "@anthropic-ai/claude-agent-sdk-linux-x64-musl"
+  - opencode-linux-arm64-musl
+  - opencode-linux-x64-musl
+  - opencode-linux-x64-baseline-musl
