@@ -9,7 +9,8 @@ export function npmOverridesFrom(pnpmOverrides) {
   const out = {};
   for (const [selector, version] of Object.entries(pnpmOverrides ?? {})) {
     const at = selector.indexOf(">");
-    if (at === -1) continue;
+    // pnpm's "-" removes a dependency; npm has no such override.
+    if (at === -1 || version === "-") continue;
     const parent = selector.slice(0, at);
     const child = selector.slice(at + 1);
     if (!parent || !child || child.includes(">")) {
@@ -18,4 +19,21 @@ export function npmOverridesFrom(pnpmOverrides) {
     out[parent] = { ...(out[parent] ?? {}), [child]: version };
   }
   return out;
+}
+
+/**
+ * npm refuses (EOVERRIDE) an override keyed on a package the manifest also
+ * depends on directly unless that dependency is pinned to the override's exact
+ * version, so a range there fails the managed install on the box.
+ */
+export function assertOverridesMatchDirectPins(overrides, dependencies) {
+  for (const key of Object.keys(overrides)) {
+    const at = key.lastIndexOf("@");
+    const [name, version] = at > 0 ? [key.slice(0, at), key.slice(at + 1)] : [key, null];
+    const spec = dependencies[name];
+    if (spec === undefined || version === null) continue;
+    if (spec !== version) {
+      throw new Error(`npm override ${key} needs the direct dependency ${name} pinned to ${version}, not ${spec}`);
+    }
+  }
 }
