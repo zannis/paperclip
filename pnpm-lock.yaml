@@ -69,7 +69,7 @@ patchedDependencies:
     hash: olz4onnbjnmzkp3l73buyb3day
     path: patches/@photon-ai__advanced-imessage@2.2.0.patch
   acpx@0.22.0:
-    hash: 7cirnxnu5r6knlf33oxlyqv52u
+    hash: qkgskrf4mwrzpceexgqrqobhbm
     path: patches/acpx@0.22.0.patch
   embedded-postgres@18.1.0-beta.16:
     hash: 55uhvnotpqyiy37rn3pqpukhei
@@ -196,7 +196,7 @@ importers:
         version: link:../shared
       acpx:
         specifier: 0.22.0
-        version: 0.22.0(patch_hash=7cirnxnu5r6knlf33oxlyqv52u)
+        version: 0.22.0(patch_hash=qkgskrf4mwrzpceexgqrqobhbm)
       picocolors:
         specifier: ^1.1.1
         version: 1.1.1
@@ -217,7 +217,7 @@ importers:
   packages/adapters/claude-local:
     dependencies:
       '@agentclientprotocol/claude-agent-acp':
-        specifier: ^0.73.0
+        specifier: 0.73.0
         version: 0.73.0(patch_hash=ecat3bzliui2ri6vzqslwnv7sq)(@anthropic-ai/sdk@1.22.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.3(zod@4.6.7))
       '@anthropic-ai/sdk':
         specifier: 1.22.0
@@ -242,7 +242,7 @@ importers:
   packages/adapters/codex-local:
     dependencies:
       '@agentclientprotocol/codex-acp':
-        specifier: ^1.6.2
+        specifier: 1.6.2
         version: 1.6.2(patch_hash=bvbb42pki4fievxllq5kgmahxa)
       '@paperclipai/adapter-utils':
         specifier: workspace:*
@@ -555,7 +555,7 @@ importers:
         version: 0.177.4
       acpx:
         specifier: 0.22.0
-        version: 0.22.0(patch_hash=7cirnxnu5r6knlf33oxlyqv52u)
+        version: 0.22.0(patch_hash=qkgskrf4mwrzpceexgqrqobhbm)
       ajv:
         specifier: ^8.20.0
         version: 8.20.0
@@ -1065,7 +1065,7 @@ importers:
         version: 8.18.0
       acpx:
         specifier: 0.22.0
-        version: 0.22.0(patch_hash=7cirnxnu5r6knlf33oxlyqv52u)
+        version: 0.22.0(patch_hash=qkgskrf4mwrzpceexgqrqobhbm)
       ai:
         specifier: 7.0.130
         version: 7.0.130(zod@4.6.7)
@@ -1574,19 +1574,9 @@ packages:
     cpu: [x64]
     os: [darwin]
 
-  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.354':
-    resolution: {integrity: sha512-y8TI9C+SwNGHyRB3Qu5zl7ZYVywEI2MvZ5vIMU9Z10ouHe1myv53xULm6S0Gx2nBL45uDm2HnSJnuFllOf7Bfw==}
-    cpu: [arm64]
-    os: [linux]
-
   '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.354':
     resolution: {integrity: sha512-Jf20shB1/oHkBsJxtcLTNuQuHt70Fs6qiOXZNt7AaEII2V6Yiws4s2ImpP6BeuAqSi6AGtMcVbdfAwKps3qjhQ==}
     cpu: [arm64]
-    os: [linux]
-
-  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.354':
-    resolution: {integrity: sha512-v/H/kO83tvpiTSFxfboDSGDXUmZWmVANSrurmtl6htG/sgZb+B+ARYWVLOOsYYC98Flae6/H2oSYh9pd+PRG9w==}
-    cpu: [x64]
     os: [linux]
 
   '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.354':
@@ -8116,17 +8106,12 @@ packages:
   oniguruma-to-es@4.3.6:
     resolution: {integrity: sha512-csuQ9x3Yr0cEIs/Zgx/OEt9iBw9vqIunAPQkx19R/fiMq2oGVTgcMqO/V3Ybqefr1TBvosI6jU539ksaBULJyA==}
 
-  open@11.0.1:
-    resolution: {integrity: sha512-NzwMUB6C1D0+Kd+9iMS/H4k+Ck3cTX6Ckyfr/gAGlmvSE1LUQZnEZvWBi4PYmMwH/S5SMeTXnE+9uAz8uF+pWw==}
-    engines: {node: '>=20'}
-
   open@11.0.4:
     resolution: {integrity: sha512-++Zlftm0kVLPmzC06t6epuWmcRMDbI4z5P3NNX979WA/k23+NtSOynEGzsVfZwguKw2mi5umVgnBlJQMwRz4Pg==}
     engines: {node: '>=20'}
 
   opencode-ai@1.18.34:
     resolution: {integrity: sha512-9WUS2T0t4HHDVzXvuwTHF0nvhXvZ9mQ0r+ozCvKdJu0LVoQpOzqAW4qWTC3ygNc5Oedcc7j+Oct24JYlQYnySA==}
-    cpu: [arm64, x64]
     os: [darwin, linux, win32]
     hasBin: true
 
@@ -8145,28 +8130,13 @@ packages:
     cpu: [x64]
     os: [darwin]
 
-  opencode-linux-arm64-musl@1.18.34:
-    resolution: {integrity: sha512-3iCUYcJ0a6z4QjqgpCCA0G0cJHCNiJSg6zxUz9nQZvQ8tAJH0fgrI8Qu5E3RuRvFwk75oOQL8iHBW5cD3Pwrrw==}
-    cpu: [arm64]
-    os: [linux]
-
   opencode-linux-arm64@1.18.34:
     resolution: {integrity: sha512-ZSjqcH0MEbAzLEmkRC9Aop1PbWZxe2NuKONAE/x8MRQdjKdOepX7M50UpjbsNoiLMkP584Z98Mg4a42fJhouvA==}
     cpu: [arm64]
     os: [linux]
 
-  opencode-linux-x64-baseline-musl@1.18.34:
-    resolution: {integrity: sha512-LXNBBe4MBKwa1msQdVdKdr6J48zW4zC05h++6n9a2vwrm9zUQR5n7ZcS6qvVnEprl/qSBx9JTTZbkRrB4FIezQ==}
-    cpu: [x64]
-    os: [linux]
-
   opencode-linux-x64-baseline@1.18.34:
     resolution: {integrity: sha512-StWC81sqAGzsig602U6xui3t0Y/kJtZRmJd+H1xYTY7zVLIZ4Iucb1Wp0no6A7/sDj6VqtFKdL718usH92sHBA==}
-    cpu: [x64]
-    os: [linux]
-
-  opencode-linux-x64-musl@1.18.34:
-    resolution: {integrity: sha512-PigrBoMSnozys5C5ls8YZTrUPNNN1AhbySib7yJETkqGRUFOkg1Z1eTUnz9dXJRXshWA4n15dOVo+Sqx1FYPIg==}
     cpu: [x64]
     os: [linux]
 
@@ -8364,14 +8334,6 @@ packages:
     peerDependenciesMeta:
       rxjs:
         optional: true
-
-  powershell-utils@0.1.0:
-    resolution: {integrity: sha512-dM0jVuXJPsDN6DvRpea484tCUaMiXWjuCn++HGTqUWzGDjv5tZkEZldAJ/UMlqRYGFrD/etByo4/xOuC/snX2A==}
-    engines: {node: '>=20'}
-
-  powershell-utils@0.2.0:
-    resolution: {integrity: sha512-ZlsFlG7MtSFCoc5xreOvBAozCJ6Pf06opgJjh9ONEv418xpZSAzNjstD36C6+JwOnfSqOW/9uDkqKjezTdxZhw==}
-    engines: {node: '>=20'}
 
   powershell-utils@0.2.1:
     resolution: {integrity: sha512-C+y9x90UElAddDZmV4qOx9W53B61PO7cIqWz2dQsWlwswuq4mr8NEwytdGKboYbQlGZ3awrkTeNvcZiZNHnQ8A==}
@@ -9312,10 +9274,6 @@ packages:
       utf-8-validate:
         optional: true
 
-  wsl-utils@1.0.0:
-    resolution: {integrity: sha512-Hl0ZOAs672vg+06kfujwRhoS6/jehvULrlFkuF2dRu6pHgA8U06h3xqNIqNNU1LTXPcedxByAR4GS6pwQK0mgA==}
-    engines: {node: '>=20'}
-
   wsl-utils@1.0.1:
     resolution: {integrity: sha512-c16PKLIRxBYpR3jSWsdS7SFp0COm5SOQdiFjY818dYFHJbMGuLBszpF07LBWmOS1uzrHa9VGdynsEgoeKy0oOQ==}
     engines: {node: '>=20'}
@@ -9392,6 +9350,13 @@ packages:
   zwitch@2.0.4:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
 
+ignoredOptionalDependencies:
+  - '@anthropic-ai/claude-agent-sdk-linux-arm64-musl'
+  - '@anthropic-ai/claude-agent-sdk-linux-x64-musl'
+  - opencode-linux-arm64-musl
+  - opencode-linux-x64-baseline-musl
+  - opencode-linux-x64-musl
+
 snapshots:
 
   '@1password/sdk-core@0.5.0': {}
@@ -9411,10 +9376,10 @@ snapshots:
 
   '@agentclientprotocol/codex-acp@1.6.2(patch_hash=bvbb42pki4fievxllq5kgmahxa)':
     dependencies:
-      '@agentclientprotocol/sdk': 1.4.0(zod@4.6.7)
+      '@agentclientprotocol/sdk': 1.9.0(zod@4.6.7)
       '@openai/codex': 0.177.4
       diff: 9.0.0
-      open: 11.0.1
+      open: 11.0.4
       vscode-jsonrpc: 9.0.1
       zod: 4.6.7
 
@@ -9511,13 +9476,7 @@ snapshots:
   '@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.354':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.354':
-    optional: true
-
   '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.354':
-    optional: true
-
-  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.354':
     optional: true
 
   '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.354':
@@ -9538,9 +9497,7 @@ snapshots:
       '@anthropic-ai/claude-agent-sdk-darwin-arm64': 0.3.354
       '@anthropic-ai/claude-agent-sdk-darwin-x64': 0.3.354
       '@anthropic-ai/claude-agent-sdk-linux-arm64': 0.3.354
-      '@anthropic-ai/claude-agent-sdk-linux-arm64-musl': 0.3.354
       '@anthropic-ai/claude-agent-sdk-linux-x64': 0.3.354
-      '@anthropic-ai/claude-agent-sdk-linux-x64-musl': 0.3.354
       '@anthropic-ai/claude-agent-sdk-win32-arm64': 0.3.354
       '@anthropic-ai/claude-agent-sdk-win32-x64': 0.3.354
 
@@ -13929,7 +13886,7 @@ snapshots:
 
   acorn@8.18.0: {}
 
-  acpx@0.22.0(patch_hash=7cirnxnu5r6knlf33oxlyqv52u):
+  acpx@0.22.0(patch_hash=qkgskrf4mwrzpceexgqrqobhbm):
     dependencies:
       '@agentclientprotocol/sdk': 1.9.0(zod@4.6.7)
       '@openclaw/fs-safe': 0.27.2
@@ -16264,15 +16221,6 @@ snapshots:
       regex: 6.1.0
       regex-recursion: 6.0.2
 
-  open@11.0.1:
-    dependencies:
-      default-browser: 5.5.1
-      define-lazy-prop: 3.0.0
-      is-in-ssh: 1.0.0
-      is-inside-container: 1.0.0
-      powershell-utils: 0.2.0
-      wsl-utils: 1.0.0
-
   open@11.0.4:
     dependencies:
       default-browser: 5.5.1
@@ -16288,11 +16236,8 @@ snapshots:
       opencode-darwin-x64: 1.18.34
       opencode-darwin-x64-baseline: 1.18.34
       opencode-linux-arm64: 1.18.34
-      opencode-linux-arm64-musl: 1.18.34
       opencode-linux-x64: 1.18.34
       opencode-linux-x64-baseline: 1.18.34
-      opencode-linux-x64-baseline-musl: 1.18.34
-      opencode-linux-x64-musl: 1.18.34
       opencode-windows-arm64: 1.18.34
       opencode-windows-x64: 1.18.34
       opencode-windows-x64-baseline: 1.18.34
@@ -16306,19 +16251,10 @@ snapshots:
   opencode-darwin-x64@1.18.34:
     optional: true
 
-  opencode-linux-arm64-musl@1.18.34:
-    optional: true
-
   opencode-linux-arm64@1.18.34:
     optional: true
 
-  opencode-linux-x64-baseline-musl@1.18.34:
-    optional: true
-
   opencode-linux-x64-baseline@1.18.34:
-    optional: true
-
-  opencode-linux-x64-musl@1.18.34:
     optional: true
 
   opencode-linux-x64@1.18.34:
@@ -16578,10 +16514,6 @@ snapshots:
       '@posthog/core': 1.68.0
     optionalDependencies:
       rxjs: 7.8.2
-
-  powershell-utils@0.1.0: {}
-
-  powershell-utils@0.2.0: {}
 
   powershell-utils@0.2.1: {}
 
@@ -17659,11 +17591,6 @@ snapshots:
   wrappy@1.0.2: {}
 
   ws@8.23.1: {}
-
-  wsl-utils@1.0.0:
-    dependencies:
-      is-wsl: 3.1.1
-      powershell-utils: 0.1.0
 
   wsl-utils@1.0.1:
     dependencies:

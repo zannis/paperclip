@@ -291,6 +291,26 @@ describe("AppsConnect Antigravity routing and branding", () => {
     expect(host.textContent).not.toContain("Buffer sign-in is unavailable");
   });
 
+  it("tells the operator beside the key field that TypeSafe receives submitted content", async () => {
+    const typesafe = getConnectableAppDefinition("typesafe")!;
+    vi.mocked(toolsApi.listGallery).mockResolvedValue({
+      apps: [typesafe],
+      capabilities: {
+        canCreateOrganizationGrant: true,
+        canSetCompanyInstall: true,
+      },
+    } as never);
+    mocks.searchParams = new URLSearchParams({ source: "typesafe" });
+    renderAppsConnect();
+
+    await vi.waitFor(() => {
+      expect(host.querySelector('input[type="password"][aria-label="Your TypeSafe key"]')).not.toBeNull();
+    });
+    expect(host.textContent).toContain(
+      "Content an agent submits for evaluation is sent to TypeSafe.",
+    );
+  });
+
   it.each(["managed", "mcp-oauth"])("falls back directly to Buffer API key when a legacy ?method=%s param is requested", async (legacyMethod) => {
     const buffer = getConnectableAppDefinition("buffer")!;
     vi.mocked(toolsApi.listGallery).mockResolvedValue({

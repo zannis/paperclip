@@ -1274,6 +1274,12 @@ async function applyPendingMigrationsManually(
   }
 }
 
+// Fork queue migrations as applied before their migration-compat header was added.
+const FORK_QUEUE_PRE_COMPAT_HEADER_HASHES: Record<string, string> = {
+  "0583_issue_revision.sql": "5c2bc51e94d4a54a245dfadcf48b7a3877e3e1bf9fc4d689a97fea6011026f85",
+  "0584_issue_idempotency_key_registry.sql": "5f99636c7b6ce6fc8e95865bd536a5736b9b170c3ad9384e56d36d2081674c2b",
+};
+
 async function mapHashesToMigrationFiles(migrationFiles: string[]): Promise<Map<string, string>> {
   const mapped = new Map<string, string>();
 
@@ -1285,6 +1291,8 @@ async function mapHashesToMigrationFiles(migrationFiles: string[]): Promise<Map<
       if (migrationFile === "0355_agent_tool_definition_hooks.sql") {
         mapped.set("7ac76adac0220da522c78e51da20490aeb0f90512b4370a05af9f8dd0f75eda6", migrationFile);
       }
+      const forkLegacyHash = FORK_QUEUE_PRE_COMPAT_HEADER_HASHES[migrationFile];
+      if (forkLegacyHash) mapped.set(forkLegacyHash, migrationFile);
     }),
   );
 

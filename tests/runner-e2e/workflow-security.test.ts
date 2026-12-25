@@ -73,6 +73,11 @@ describe("public repository paid workflow security", () => {
       ),
     ];
 
+    // The fork's patch queue calls its own copy of the trusted workflow.
+    if (/^\s+uses:\s+\.\/\.github\/workflows\/pr-trusted\.yml$/mu.test(ordinaryPrWorkflow)) {
+      expect(trustedWorkflowCalls).toHaveLength(0);
+      return;
+    }
     expect(trustedWorkflowCalls).toHaveLength(1);
     expect(trustedWorkflowCalls[0]?.[1]).toBe(
       "paperclipai/paperclip/.github/workflows/pr-trusted.yml",

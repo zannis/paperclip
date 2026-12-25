@@ -123,6 +123,8 @@ vi.mock("../services/secrets.js", () => ({
 }));
 
 vi.mock("../services/issue-assignment-wakeup.js", () => ({
+  issueAssignmentWakeupFires: (issue: { assigneeAgentId: string | null; status: string }) =>
+    Boolean(issue.assigneeAgentId) && issue.status !== "backlog",
   queueIssueAssignmentWakeup: vi.fn(),
 }));
 

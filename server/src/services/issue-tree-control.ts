@@ -485,7 +485,7 @@ export function issueTreeControlService(db: Db) {
 
       const nextFrontier: typeof frontier = [];
       for (const child of children) {
-        if (visited.has(child.id)) continue;
+        if (visited.has(child.id) || child.groupedChild) continue;
         const depth = (depthByParentId.get(child.parentId ?? "") ?? 0) + 1;
         visited.add(child.id);
         result.push({ ...child, depth });
@@ -641,6 +641,7 @@ export function issueTreeControlService(db: Db) {
           on parent.id = chain.id
          and parent.company_id = ${companyId}::uuid
         where parent.parent_id is not null
+          and not parent.grouped_child
           and chain.depth < ${MAX_PAUSE_HOLD_ANCESTOR_DEPTH}
           and not (parent.parent_id = any(chain.path))
       )
@@ -694,7 +695,7 @@ export function issueTreeControlService(db: Db) {
         select chain.start_id, parent.parent_id, chain.depth + 1, chain.path || parent.parent_id
         from chain
         join issues parent on parent.id = chain.id and parent.company_id = ${companyId}
-        where parent.parent_id is not null and chain.depth < ${MAX_PAUSE_HOLD_ANCESTOR_DEPTH}
+        where parent.parent_id is not null and not parent.grouped_child and chain.depth < ${MAX_PAUSE_HOLD_ANCESTOR_DEPTH}
           and not parent.parent_id = any(chain.path)
       )
       select distinct chain.start_id::text as "issueId" from chain

@@ -52,6 +52,10 @@ const mockInstanceSettingsService = vi.hoisted(() => ({
     },
   })),
   listCompanyIds: vi.fn(async () => ["company-1"]),
+  // These cases PATCH execution-workspace fields to exercise the change receipt
+  // and the activity details, not the isolated-workspaces gate — which refuses
+  // those fields while it is off.
+  getExperimental: vi.fn(async () => ({ enableIsolatedWorkspaces: true })),
 }));
 const mockRoutineService = vi.hoisted(() => ({
   syncRunStatusForIssue: vi.fn(async () => undefined),
@@ -232,10 +236,10 @@ describe("issue activity event routes", () => {
     vi.doUnmock("../routes/authz.js");
     vi.doUnmock("../middleware/index.js");
     registerModuleMocks();
-    const [{ issueRoutes }, { errorHandler }] = await Promise.all([
-      vi.importActual<typeof import("../routes/issues.js")>("../routes/issues.js"),
-      vi.importActual<typeof import("../middleware/index.js")>("../middleware/index.js"),
-    ]);
+    const [{ issueRoutes }, { errorHandler }] = await [
+      await vi.importActual<typeof import("../routes/issues.js")>("../routes/issues.js"),
+      await vi.importActual<typeof import("../middleware/index.js")>("../middleware/index.js"),
+    ];
     loadedIssueRoutes = issueRoutes;
     loadedErrorHandler = errorHandler;
   }, 30_000);

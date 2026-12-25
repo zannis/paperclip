@@ -1,5 +1,6 @@
 import type { heartbeatRuns } from "@paperclipai/db";
-import { proveOwnerGone, type LocalOwnerStamp, type OwnerProof, type ProcessProbe } from "./owner-proof.js";
+import { currentProcessProbe, proveOwnerGone, type LocalOwnerStamp, type OwnerProof, type ProcessProbe } from "./owner-proof.js";
+import { isProcessGroupAlive, isProcessPidAlive } from "./local-service-supervisor.js";
 import { runProcessOwnerStamp } from "./native-runtime/native-owner-stamps.js";
 
 /** The process identity a heartbeat run records for its adapter child
@@ -25,10 +26,16 @@ export function lostProcessOwnerStamp(run: RunProcessIdentity, scope: string): L
   return runProcessOwnerStamp({ ...run, processPid: pid }, scope, { legacyFallback: true });
 }
 
+/** The current process probe, except that an unreaped zombie (and a group of
+ * only zombies) counts as gone: it can never make progress on the run. */
+export function runProcessProbe(): ProcessProbe {
+  return { ...currentProcessProbe(), pidExists: isProcessPidAlive, processGroupExists: isProcessGroupAlive };
+}
+
 /** Proves whether a run's adapter child is gone. Null when no process was
  * recorded. `unprovable` never releases the run: its operator action is Stop. */
 export async function proveRunProcessGone(run: RunProcessIdentity, scope: string,
   probe?: ProcessProbe): Promise<OwnerProof | null> {
   const stamp = lostProcessOwnerStamp(run, scope);
-  return stamp ? proveOwnerGone(stamp, probe) : null;
+  return stamp ? proveOwnerGone(stamp, probe ?? runProcessProbe()) : null;
 }

@@ -34,6 +34,7 @@ import { isOAuthEndpointRejection } from "./tool-access/catalog/failures.js";
 import { createCatalogDefaultAccess, toPolicy } from "./tool-access/catalog/default-access.js";
 import { assertAgentFinishDoesNotRelaxPolicies } from "./tool-access/agent-policy-relaxation-guard.js";
 import { createToolCatalogDiscovery } from "./tool-access/catalog/discovery.js";
+import { isTypesafeConnection, TYPESAFE_GALLERY_KEY } from "./typesafe-api.js";
 import { createConnectionHealth } from "./tool-access/catalog/health.js";
 import { getToolConnectionReviewCounts } from "./tool-access/catalog/review-counts.js";
 import { createToolAppAttention } from "./tool-access/catalog/attention.js";
@@ -202,6 +203,8 @@ type ToolAccessServiceOptions = {
   vercelConnectClient?: VercelConnectClient | null;
   /** Test seam for the AWS calls behind minted AWS MCP credentials. */
   awsMcpClients?: AwsMcpClients;
+  /** Test seam for TypeSafe without live vendor traffic. */
+  typesafeFetch?: typeof fetch;
 };
 
 const GOOGLE_SHEETS_SPREADSHEET_SCHEMA = {
@@ -1125,7 +1128,7 @@ export function toolAccessService(
   const { ensureRuntimeSlot } = runtimeSlots;
   const defaultCatalogAccess = createCatalogDefaultAccess(db);
   const { enableCatalogEntriesByDefault, upsertAskFirstPolicies } = defaultCatalogAccess;
-  const catalogDiscovery = createToolCatalogDiscovery(db, { now, audit, secrets, credentials: credentialAccess, vercel: vercelCredentials, vercelConnect, setupPolicy, requestRemoteHttpEndpoint, resolveOAuthGrantSecret, discoverOAuthEndpoints, localTools });
+  const catalogDiscovery = createToolCatalogDiscovery(db, { now, audit, secrets, credentials: credentialAccess, vercel: vercelCredentials, vercelConnect, setupPolicy, requestRemoteHttpEndpoint, resolveOAuthGrantSecret, discoverOAuthEndpoints, localTools, typesafeFetch: options.typesafeFetch });
   const connectionHealth = createConnectionHealth(db, { now, audit, getConnectionRow, discovery: catalogDiscovery, setupPolicy, resolveCredentialHeaders, vaultGrantForConnection, refreshManagedGitHubGrantAccess, ensureRuntimeSlot, stdioTemplateId });
   const { updateConnectionHealth, checkConnectionHealth, sweepConnectionHealth } = connectionHealth;
   const publishCatalog = createToolCatalogPublication(db, { now, audit, getConnectionRow, discoverTools: catalogDiscovery.discoverTools, discoverSkills: catalogDiscovery.discoverSkills, assertConnectorConnectionSetupEnabled, updateConnectionHealth, vaultGrantForConnection, ensureRuntimeSlot, enableCatalogEntriesByDefault });
@@ -3569,6 +3572,23 @@ export function toolAccessService(
         // later fails: another retry may already be using the committed grant.
         personalPublicSetupEstablished = true;
       }
+      if (galleryEntry?.slug === TYPESAFE_GALLERY_KEY) {
+        const [application] = await db
+          .select()
+          .from(toolApplications)
+          .where(eq(toolApplications.id, applicationRow.id));
+        return {
+          connectionId: health.connection.id,
+          application: toApplication(application),
+          connection: health.connection,
+          catalog: [],
+          actions: { readOnly: [], canMakeChanges: [] },
+          suggestedDefaults: recommendedDefaultsForApp(
+            galleryEntry,
+            method?.key,
+          ),
+        };
+      }
       const restoreDraftDefaults = Boolean(
         revivedConnectionPrevious && revivedConnectionPrevious.status !== "draft",
       );
@@ -3970,6 +3990,14 @@ export function toolAccessService(
         applicationId: connection.applicationId,
       }),
     );
+    // No catalog actions exist to include, so the profile grants the connection itself.
+    if (isTypesafeConnection(connection))
+      entries.push({
+        selectorType: "connection",
+        effect: "include",
+        connectionId: connection.id,
+        applicationId: connection.applicationId,
+      });
     const profileKey = `app:${connection.id}`;
     const bindingInputs: CreateToolProfileBindingForProfile[] =
       input.access === "all_agents"
@@ -4095,8 +4123,12 @@ export function toolAccessService(
               !(prior.effect === "include" && prior.catalogEntryId && removedPriorCatalogEntryIds.has(prior.catalogEntryId)) &&
               !entries.some(
                 (entry) =>
-                  entry.catalogEntryId &&
-                  entry.catalogEntryId === prior.catalogEntryId,
+                  (entry.catalogEntryId &&
+                    entry.catalogEntryId === prior.catalogEntryId) ||
+                  (!prior.catalogEntryId &&
+                    entry.selectorType === prior.selectorType &&
+                    entry.connectionId === prior.connectionId &&
+                    (entry.toolName ?? null) === prior.toolName),
               )
             )
               entries.push({
@@ -4310,6 +4342,40 @@ export function toolAccessService(
         .update(toolApplications)
         .set({ status: "active", updatedAt: new Date() })
         .where(eq(toolApplications.id, connection.applicationId));
+      if (isTypesafeConnection(connection)) {
+        // Connector tools resolve access from installs, which API-key setup does not otherwise create.
+        const installTargets =
+          input.access === "all_agents"
+            ? [{ targetType: "company" as const, targetId: companyId }]
+            : [...new Set(input.access.agentIds)].map((agentId) => ({
+                targetType: "agent" as const,
+                targetId: agentId,
+              }));
+        if (!input.preserveExistingAccess)
+          await tx
+            .delete(toolConnectionInstalls)
+            .where(
+              and(
+                eq(toolConnectionInstalls.companyId, companyId),
+                eq(toolConnectionInstalls.connectionId, connection.id),
+              ),
+            );
+        if (installTargets.length > 0)
+          await tx
+            .insert(toolConnectionInstalls)
+            .values(
+              installTargets.map((target) => ({
+                ...target,
+                companyId,
+                connectionId: connection.id,
+                createdByAgentId:
+                  actor?.actorType === "agent" ? (actor.actorId ?? null) : null,
+                createdByUserId:
+                  actor?.actorType === "user" ? (actor.actorId ?? null) : null,
+              })),
+            )
+            .onConflictDoNothing();
+      }
 
       return { profileId, profileBindings, policies, updatedConnection };
     });
@@ -4479,7 +4545,9 @@ export function toolAccessService(
             prefix: field.prefix ?? null,
           } satisfies McpConnectionCredentialRef;
           const existingCredentialRefIndex = credentialRefs.findIndex(
-            (ref) => credentialRefConfigPath(ref) === field.configPath,
+            (ref) =>
+              credentialRefConfigPath(ref) === field.configPath ||
+              (field.placement === "header" && ref.placement === "header" && ref.key === field.key),
           );
           if (existingCredentialRefIndex >= 0)
             credentialRefs[existingCredentialRefIndex] = nextCredentialRef;

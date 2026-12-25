@@ -514,6 +514,7 @@ export {
   RESPONSIBILITY_DASHBOARD_ORIGIN_KIND,
   ONBOARDING_CHAT_ORIGIN_KIND,
   ONBOARDING_WELCOME_CHOICE_KEY_PREFIX,
+  INTERNAL_OPERATION_ORIGIN_KIND,
   ISSUE_WATCHDOG_DISCOVERY_KINDS,
   ISSUE_SURFACE_VISIBILITIES,
   ISSUE_RECOVERY_ACTION_KINDS,
@@ -2212,6 +2213,7 @@ export {
   issueBlockedInboxStateSchema,
   updateIssueSchema,
   updateIssueRequestSchema,
+  issueUpdateExpectationSchema,
   stalledReviewDecisionSchema,
   issueExecutionPolicySchema,
   requiredQualityReviewSchema,
@@ -2338,6 +2340,7 @@ export {
   type CreateAcceptedPlanDecomposition,
   type CreateIssueLabel,
   type UpdateIssue,
+  type IssueUpdateExpectation,
   type StalledReviewDecision,
   type ResolveIssueRecoveryAction,
   type CheckoutIssue,
@@ -3119,6 +3122,7 @@ export * from "./subscriptions.js";
 export * from "./types/email.js";
 export * from "./validators/email.js";
 export { configureRailwaySshSchema, type ConfigureRailwaySsh, type RailwaySshSetup } from "./railway-connection.js";
+export { typesafeAskSchema, type TypesafeAsk, type TypesafeAnswer, type TypesafeAskResult } from "./typesafe.js";
 export * from "./announcements.js";
 
 export { REMOTE_MCP_CONNECTOR_METHODS, isRemoteMcpConnectorId, isRemoteMcpConnectorMethod, type RemoteMcpConnectorId } from "./remote-mcp-connectors.js";

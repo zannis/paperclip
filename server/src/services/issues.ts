@@ -205,6 +205,7 @@ import type {
   IssueBlockedInboxIssueRef,
   IssueRelationIssueSummary,
   IssueScope,
+  IssueUpdateExpectation,
   IssueWatchdogSummary,
   LabelFilterExpr,
   LowTrustBoundary,
@@ -234,8 +235,10 @@ import {
   mergeLegacyLabelsIntoKvLabels,
   normalizeIssueIdentifier as normalizeIssueReferenceIdentifier,
   normalizeLabelNameToKvKey,
+  INTERNAL_OPERATION_ORIGIN_KIND,
 } from "@paperclipai/shared";
-import { conflict, forbidden, notFound, unprocessable } from "../errors.js";
+import { conflict, forbidden, HttpError, notFound, unprocessable } from "../errors.js";
+import { assertIssueExpectation } from "./issue-expectation.js";
 import { isForeignKeyViolation, isUniqueViolation } from "../db-errors.js";
 import { logger } from "../middleware/logger.js";
 import { parseObject } from "../adapters/utils.js";
@@ -251,6 +254,7 @@ import {
   parseIssueExecutionWorkspaceSettings,
   parseProjectExecutionWorkspacePolicy,
   resolvePinnedIssueWorkspaceStrategyType,
+  unpersistableGatedExecutionWorkspaceFields,
   WORKSPACE_WORKTREE_REQUIRES_PROJECT_CODE,
   WORKSPACE_WORKTREE_REQUIRES_PROJECT_MESSAGE,
   WORKSPACE_WORKTREE_REQUIRES_PROJECT_REMEDIATION,
@@ -356,6 +360,7 @@ import {
 } from "./issue-review-attention.js";
 import { reviewCoverageInteractionCondition } from "./issue-question-context.js";
 import { secretSafeTaskTitle } from "./task-title-secrets.js";
+import { relationBlockerCounts, blockerCountsFor } from "./grouped-child-blocker-edge.js";
 
 const ALL_ISSUE_STATUSES = [
   "backlog",
@@ -472,6 +477,48 @@ function assertTransition(from: string, to: string) {
   if (!ALL_ISSUE_STATUSES.includes(to)) {
     throw conflict(`Unknown issue status: ${to}`);
   }
+}
+
+// The values a caller read before deciding to write, carried into the write so
+// the two happen as one step. A caller that adjudicated a mutation against a
+// state it read separately — the task-watchdog freshness guard is the one that
+// needs this today — otherwise has a window in which a third party can write the
+// same fields and be silently overwritten, leaving no trace that the decision
+// was made against a state that no longer existed.
+export type IssueUpdatePrecondition = {
+  status?: string;
+  assigneeAgentId?: string | null;
+  assigneeUserId?: string | null;
+  // The blockers the caller read, deduplicated and sorted. Not a column on
+  // `issues` — blockers are rows in `issue_relations` and this update replaces
+  // them wholesale — so this one cannot ride in the `WHERE` clause with the
+  // rest. It is compared inside the same transaction instead, under the row
+  // lock the write already holds, which is what makes it a compare-and-swap and
+  // not a second read: `syncBlockedByIssueIds` takes that same lock before
+  // touching a relation and is the only path that writes them, so no blocker
+  // write can land between this comparison and the replacement below.
+  blockerIssueIds?: string[];
+};
+
+// Rendered as extra `WHERE` terms on the update rather than a re-read: a read
+// followed by a write is the very window being closed, and only the database
+// can compare and swap in one statement. Nullable columns compare with `IS
+// NULL`, since `= NULL` is never true and would reject every unassigned issue.
+function issueUpdatePreconditionConditions(expected: IssueUpdatePrecondition | null | undefined) {
+  if (!expected) return [];
+  const conditions: SQL[] = [];
+  if (expected.status !== undefined) conditions.push(eq(issues.status, expected.status));
+  if (expected.assigneeAgentId !== undefined) {
+    conditions.push(expected.assigneeAgentId === null
+      ? isNull(issues.assigneeAgentId)
+      : eq(issues.assigneeAgentId, expected.assigneeAgentId));
+  }
+  if (expected.assigneeUserId !== undefined) {
+    conditions.push(expected.assigneeUserId === null
+      ? isNull(issues.assigneeUserId)
+      : eq(issues.assigneeUserId, expected.assigneeUserId));
+  }
+  return conditions;
 }
 
 function applyStatusSideEffects(
@@ -2063,6 +2110,7 @@ export interface IssueFilters {
   includeRoutineExecutions?: boolean;
   excludeRoutineExecutions?: boolean;
   includePluginOperations?: boolean;
+  includeInternalOperations?: boolean;
   includeBlockedBy?: boolean;
   includeBlockedInboxAttention?: boolean;
   includeLiveDescendantSummary?: boolean;
@@ -2222,6 +2270,7 @@ type IssueCreateInput = Omit<typeof issues.$inferInsert, "companyId" | "title" |
   actorResponsibleUserId?: string | null;
   trustExplicitResponsibleUserId?: boolean;
   idempotencyKey?: string | null;
+  idempotencyRetain?: boolean;
   allowDuplicate?: boolean;
   assertCanReuseIssue?: (issue: typeof issues.$inferSelect) => Promise<void>;
   onDeduplicated?: (reason: "idempotency_key" | "recent_open_title") => void;
@@ -2988,6 +3037,7 @@ export async function listIssueDependencyReadinessMap(
         and(
           eq(issueRelations.companyId, companyId),
           eq(issueRelations.type, "blocks"),
+          relationBlockerCounts(),
           inArray(issueRelations.relatedIssueId, uniqueIssueIds),
         ),
       );
@@ -3045,6 +3095,7 @@ export async function listIssueDependencyReadinessMap(
         and(
           eq(issueRelations.companyId, companyId),
           eq(issueRelations.type, "blocks"),
+          relationBlockerCounts(),
           inArray(issueRelations.relatedIssueId, uniqueIssueIds),
         ),
       )
@@ -3203,6 +3254,7 @@ async function listUnresolvedBlockerDetails(
 async function listUnresolvedBlockerIssueIds(
   dbOrTx: Pick<Db, "select">,
   companyId: string,
+  dependentIssueId: string,
   blockerIssueIds: string[],
 ) {
   const uniqueBlockerIssueIds = [...new Set(blockerIssueIds.filter(Boolean))];
@@ -3214,6 +3266,7 @@ async function listUnresolvedBlockerIssueIds(
       and(
         eq(issues.companyId, companyId),
         inArray(issues.id, uniqueBlockerIssueIds),
+        blockerCountsFor(issues, dependentIssueId),
         // Cancelled blockers intentionally remain unresolved until the relation changes.
         ne(issues.status, "done"),
       ),
@@ -3532,6 +3585,21 @@ function maxValidDate(
     }
   }
   return latest;
+}
+
+function nonInternalOperationIssueCondition() {
+  return ne(issues.originKind, INTERNAL_OPERATION_ORIGIN_KIND);
+}
+
+function shouldIncludeInternalOperationIssues(
+  filters: IssueFilters | undefined,
+) {
+  return Boolean(
+    filters?.includeInternalOperations ||
+      filters?.originKind ||
+      filters?.originKindPrefix ||
+      filters?.originId,
+  );
 }
 
 export function deriveIssueUserContext(
@@ -4538,8 +4606,8 @@ async function liveDescendantCountMapForIssues(
           WHERE company_id = ${companyId}
             AND status IN ('queued', 'running')
         ),
-        live_issues(live_issue_id, parent_id, started) AS MATERIALIZED (
-          SELECT DISTINCT live_issue.id, live_issue.parent_id, live_run.started
+        live_issues(live_issue_id, parent_id, started, grouped_child) AS MATERIALIZED (
+          SELECT DISTINCT live_issue.id, live_issue.parent_id, live_run.started, live_issue.grouped_child
           FROM live_runs live_run
           JOIN issues live_issue ON live_issue.execution_run_id = live_run.id
           WHERE EXISTS (SELECT 1 FROM live_runs)
@@ -4549,7 +4617,7 @@ async function liveDescendantCountMapForIssues(
             AND live_issue.hidden_at IS NULL
             AND live_issue.harness_kind IS NULL
           UNION
-          SELECT DISTINCT live_issue.id, live_issue.parent_id, live_run.started
+          SELECT DISTINCT live_issue.id, live_issue.parent_id, live_run.started, live_issue.grouped_child
           FROM live_runs live_run
           JOIN issues live_issue ON live_issue.id = live_run.ctx_issue_id
           WHERE live_run.ctx_issue_id IS NOT NULL
@@ -4558,11 +4626,11 @@ async function liveDescendantCountMapForIssues(
             AND live_issue.hidden_at IS NULL
             AND live_issue.harness_kind IS NULL
         ),
-        live_ancestors(live_issue_id, started, ancestor_id, next_parent_id, visited_issue_ids) AS (
-          SELECT live_issues.live_issue_id, live_issues.started, parent.id, parent.parent_id, ARRAY[live_issues.live_issue_id, parent.id]
+        live_ancestors(live_issue_id, started, ancestor_id, next_parent_id, ancestor_grouped_child, visited_issue_ids) AS (
+          SELECT live_issues.live_issue_id, live_issues.started, parent.id, parent.parent_id, parent.grouped_child, ARRAY[live_issues.live_issue_id, parent.id]
           FROM live_issues
           CROSS JOIN LATERAL (
-            SELECT p.id, p.parent_id
+            SELECT p.id, p.parent_id, p.grouped_child
             FROM issues p
             WHERE p.id = live_issues.parent_id
               AND p.company_id = ${companyId}
@@ -4570,16 +4638,18 @@ async function liveDescendantCountMapForIssues(
               AND p.harness_kind IS NULL
             LIMIT 1
           ) parent
+          WHERE NOT live_issues.grouped_child
           UNION ALL
           SELECT
             live_ancestors.live_issue_id,
             live_ancestors.started,
             parent.id,
             parent.parent_id,
+            parent.grouped_child,
             live_ancestors.visited_issue_ids || parent.id
           FROM live_ancestors
           CROSS JOIN LATERAL (
-            SELECT p.id, p.parent_id
+            SELECT p.id, p.parent_id, p.grouped_child
             FROM issues p
             WHERE p.id = live_ancestors.next_parent_id
               AND p.company_id = ${companyId}
@@ -4587,7 +4657,8 @@ async function liveDescendantCountMapForIssues(
               AND p.harness_kind IS NULL
             LIMIT 1
           ) parent
-          WHERE NOT parent.id = ANY(live_ancestors.visited_issue_ids)
+          WHERE NOT live_ancestors.ancestor_grouped_child
+            AND NOT parent.id = ANY(live_ancestors.visited_issue_ids)
         )
       SELECT
         live_ancestors.ancestor_id::text AS "issueId",
@@ -4864,6 +4935,7 @@ async function terminalExplicitBlockersByRoot(
           and(
             eq(issueRelations.companyId, companyId),
             eq(issueRelations.type, "blocks"),
+            relationBlockerCounts(),
             inArray(issueRelations.relatedIssueId, chunk),
             eq(issues.companyId, companyId),
             ne(issues.status, "done"),
@@ -4985,6 +5057,7 @@ function buildBlockerGraphDrizzleSql(
               and ir.type = 'blocks'
               and ir.related_issue_id = w.node_id
               and bi.id <> w.node_id
+              and not (bi.grouped_child and bi.parent_id = w.node_id)
               and bi.status <> 'done'
             limit ${sql.raw(String(walkRowCap))}
           )
@@ -5017,6 +5090,7 @@ function buildBlockerGraphDrizzleSql(
               and ir.type = 'blocks'
               and ir.related_issue_id = w.node_id
               and bi.id <> w.node_id
+              and not (bi.grouped_child and bi.parent_id = w.node_id)
               and bi.status = 'done'
               and ${isDoneBlockerPendingFinalizeSql(companyId, sql`bi.id`, sql`bi.execution_workspace_id`)}
             limit ${sql.raw(String(walkRowCap))}
@@ -5074,8 +5148,9 @@ function buildBlockerGraphDrizzleSql(
           and bi.company_id = ${companyId}::uuid
         inner join reachable_nodes rn
           on rn.node_id = bi.id
-        where bi.status <> 'done'
-          or bi.execution_workspace_id is not null
+        where not (bi.grouped_child and bi.parent_id = en.node_id)
+          and (bi.status <> 'done'
+          or bi.execution_workspace_id is not null)
         union all
         select
           child.parent_id as "issueId",
@@ -5421,6 +5496,7 @@ async function readIssueBlockerAttentionBatch(
           and(
             eq(issueRelations.companyId, companyId),
             sql`${issueRelations.type} = 'blocks'`,
+            relationBlockerCounts(),
             inArray(issueRelations.relatedIssueId, chunk),
             eq(issues.companyId, companyId),
             explicitBlockerCandidateCondition(),
@@ -6361,6 +6437,7 @@ const issueListSelect = {
   visibility: issues.visibility,
   privacyRootIssueId: issues.privacyRootIssueId,
   privacyParentIssueId: issues.privacyParentIssueId,
+  groupedChild: issues.groupedChild,
   title: issues.title,
   titleNeedsGeneration: issues.titleNeedsGeneration,
   description: sql<string | null>`
@@ -6385,6 +6462,7 @@ const issueListSelect = {
   scope: issues.scope,
   displayStatus: issueDisplayStatusSql(),
   statusVersion: issues.statusVersion,
+  revision: issues.revision,
   lastStatusDecisionId: issues.lastStatusDecisionId,
   workMode: issues.workMode,
   harnessKind: issues.harnessKind,
@@ -7178,6 +7256,7 @@ async function listIssueBlockedInboxAttentionMap(
           and(
             eq(issueRelations.companyId, companyId),
             eq(issueRelations.type, "blocks"),
+            relationBlockerCounts(),
           ),
         ),
       dbOrTx
@@ -7857,6 +7936,7 @@ function issueListVisibilityConditions(companyId: string, filters?: IssueFilters
   const lowTrustCondition = lowTrustBoundaryIssueCondition(companyId, filters?.lowTrustBoundary);
   if (lowTrustCondition) conditions.push(lowTrustCondition);
   if (!shouldIncludePluginOperationIssues(filters)) conditions.push(nonPluginOperationIssueCondition());
+  if (!shouldIncludeInternalOperationIssues(filters)) conditions.push(nonInternalOperationIssueCondition());
   return conditions;
 }
 
@@ -7968,6 +8048,8 @@ async function blockedInboxIssueConditions(
   }
   if (!shouldIncludePluginOperationIssues(filters))
     conditions.push(nonPluginOperationIssueCondition());
+  if (!shouldIncludeInternalOperationIssues(filters))
+    conditions.push(nonInternalOperationIssueCondition());
   if (filters?.labelId) {
     const [targetLabel] = await dbOrTx
       .select()
@@ -9796,6 +9878,87 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
 
   const baseIssueUpdateOptions = new WeakSet<object>();
 
+  async function lookupIdempotencyKeyImpl(
+    companyId: string,
+    idempotencyKey: string,
+    dbOrTx: Db | DbTransaction = db,
+  ) {
+    const [keyRow] = await dbOrTx
+      .select()
+      .from(issueCreateIdempotencyKeys)
+      .where(
+        and(
+          eq(issueCreateIdempotencyKeys.companyId, companyId),
+          eq(issueCreateIdempotencyKeys.idempotencyKey, idempotencyKey),
+        ),
+      )
+      .limit(1);
+    if (!keyRow) return { state: "absent" as const };
+    if (keyRow.state === "void") return { state: "void" as const };
+    if (keyRow.issueId === null) {
+      // A non-retained tombstone is not durable: the create path deletes it
+      // and proceeds as if the key had never been used, so lookup must agree.
+      return keyRow.retain
+        ? { state: "deleted" as const }
+        : { state: "absent" as const };
+    }
+    const [issue] = await dbOrTx
+      .select()
+      .from(issues)
+      .where(eq(issues.id, keyRow.issueId))
+      .limit(1);
+    if (!issue) return { state: "deleted" as const };
+    const [enriched] = await withIssueLabels(dbOrTx, [issue]);
+    const [withRelations] = await withIssueRelationSummaries(
+      companyId,
+      [enriched],
+      dbOrTx,
+    );
+    return { state: "created" as const, issue: withRelations };
+  }
+
+  async function voidIdempotencyKeyImpl(companyId: string, idempotencyKey: string) {
+    return db.transaction(async (tx: DbTransaction) => {
+      const idempotencyGuardKey = `issue-create:idempotency:${companyId}:${idempotencyKey}`;
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${idempotencyGuardKey}, 0))`,
+      );
+      const found = await lookupIdempotencyKeyImpl(companyId, idempotencyKey, tx);
+      if (found.state === "created") {
+        await tx
+          .update(issueCreateIdempotencyKeys)
+          .set({ retain: true })
+          .where(
+            and(
+              eq(issueCreateIdempotencyKeys.companyId, companyId),
+              eq(issueCreateIdempotencyKeys.idempotencyKey, idempotencyKey),
+            ),
+          );
+        return found;
+      }
+      if (found.state !== "absent") return found;
+      // "absent" also covers a non-retained tombstone row (issue_id null,
+      // retain false); clear it before inserting so the unique (company,
+      // key) index does not reject the void row.
+      await tx
+        .delete(issueCreateIdempotencyKeys)
+        .where(
+          and(
+            eq(issueCreateIdempotencyKeys.companyId, companyId),
+            eq(issueCreateIdempotencyKeys.idempotencyKey, idempotencyKey),
+          ),
+        );
+      await tx.insert(issueCreateIdempotencyKeys).values({
+        companyId,
+        idempotencyKey,
+        issueId: null,
+        state: "void",
+        retain: true,
+      });
+      return { state: "void" as const };
+    });
+  }
+
   const service = {
     clearExecutionRunIfTerminal,
     clearCheckoutRunIfTerminal,
@@ -10548,6 +10711,8 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
       }
       if (!shouldIncludePluginOperationIssues(filters))
         conditions.push(nonPluginOperationIssueCondition());
+      if (!shouldIncludeInternalOperationIssues(filters))
+        conditions.push(nonInternalOperationIssueCondition());
       const [row] = await db
         .select({ count: sql<number>`count(*)` })
         .from(issues)
@@ -10564,6 +10729,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
         eq(issues.companyId, companyId),
         visibleIssueCondition(),
         nonPluginOperationIssueCondition(),
+        nonInternalOperationIssueCondition(),
         unreadForUserCondition(companyId, userId),
       ];
       const statuses = parseStatusFilter(status);
@@ -10875,6 +11041,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
           and(
             eq(issueRelations.companyId, issue.companyId),
             eq(issueRelations.type, "blocks"),
+            relationBlockerCounts(),
             eq(issueRelations.relatedIssueId, issue.id),
             eq(issues.companyId, issue.companyId),
           ),
@@ -11118,6 +11285,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
           WHERE child.company_id = ${issue.companyId}
             AND child.hidden_at IS NULL
             AND child.harness_kind IS NULL
+            AND child.grouped_child = false
             AND issue_tree.depth < ${maxDepth + 1}
             AND NOT child.id = ANY(issue_tree.path)
         )
@@ -11207,6 +11375,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
               AND blocker.company_id = ${issue.companyId}
               AND blocker.hidden_at IS NULL
               AND blocker.harness_kind IS NULL
+              AND NOT (blocker.grouped_child AND blocker.parent_id IS NOT DISTINCT FROM relation.related_issue_id)
               AND relation.related_issue_id::text IN (${nodeIdValues})
           )
           SELECT *
@@ -11449,6 +11618,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
           and(
             eq(issueRelations.companyId, blockerIssue.companyId),
             eq(issueRelations.type, "blocks"),
+            relationBlockerCounts(),
             eq(issueRelations.issueId, blockerIssueId),
             isNull(issues.conversationAgentId),
           ),
@@ -11575,6 +11745,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
             eq(issues.companyId, parent.companyId),
             eq(issues.parentId, parentIssueId),
             parentAssigneeReadCondition,
+            eq(issues.groupedChild, false),
           ),
         )
         .orderBy(asc(issues.issueNumber), asc(issues.createdAt));
@@ -11664,38 +11835,58 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
 
       const idempotencyKey = data.idempotencyKey?.trim();
       if (idempotencyKey) {
-        const existingChild = await childDb
-          .select({ issue: issues })
+        const [keyRow] = await childDb
+          .select()
           .from(issueCreateIdempotencyKeys)
-          .innerJoin(issues, eq(issueCreateIdempotencyKeys.issueId, issues.id))
           .where(
             and(
               eq(issueCreateIdempotencyKeys.companyId, parent.companyId),
               eq(issueCreateIdempotencyKeys.idempotencyKey, idempotencyKey),
             ),
           )
-          .limit(1)
-          .then((rows) => rows[0]?.issue ?? null);
-        if (existingChild) {
-          // A placed child keeps the requester as its privacy parent.
-          if (existingChild.parentId !== parent.id && existingChild.privacyParentIssueId !== parent.id) {
-            throw conflict(
-              "Child creation idempotency key belongs to another parent issue",
-            );
+          .limit(1);
+        if (keyRow?.state === "void") {
+          throw conflict("Idempotency key is void", { code: "idempotency_key_void", idempotencyKey });
+        }
+        if (keyRow && keyRow.issueId === null) {
+          if (keyRow.retain) {
+            throw conflict("Idempotency key's issue was deleted", { code: "idempotency_key_deleted", idempotencyKey });
           }
-          await data.assertCanReuseIssue?.(existingChild);
-          assertQualityReviewPolicyReuse(data.executionPolicy, existingChild.executionPolicy);
-          data.onDeduplicated?.("idempotency_key");
-          const [enriched] = await withIssueLabels(childDb, [existingChild]);
-          const [withRelations] = await withIssueRelationSummaries(
-            parent.companyId,
-            [enriched],
-            childDb,
-          );
-          return {
-            issue: withParentAdjustment(withRelations, null),
-            parentBlockerAdded: false,
-          };
+          await db.delete(issueCreateIdempotencyKeys).where(eq(issueCreateIdempotencyKeys.id, keyRow.id));
+        }
+        if (keyRow?.issueId) {
+          const existingChild = await childDb
+            .select()
+            .from(issues)
+            .where(eq(issues.id, keyRow.issueId))
+            .then((rows: Array<typeof issues.$inferSelect>) => rows[0] ?? null);
+          if (existingChild) {
+            // A placed child keeps the requester as its privacy parent.
+            if (existingChild.parentId !== parent.id && existingChild.privacyParentIssueId !== parent.id) {
+              throw conflict(
+                "Child creation idempotency key belongs to another parent issue",
+              );
+            }
+            await data.assertCanReuseIssue?.(existingChild);
+            assertQualityReviewPolicyReuse(data.executionPolicy, existingChild.executionPolicy);
+            if (data.idempotencyRetain && !keyRow.retain) {
+              await childDb
+                .update(issueCreateIdempotencyKeys)
+                .set({ retain: true })
+                .where(eq(issueCreateIdempotencyKeys.id, keyRow.id));
+            }
+            data.onDeduplicated?.("idempotency_key");
+            const [enriched] = await withIssueLabels(childDb, [existingChild]);
+            const [withRelations] = await withIssueRelationSummaries(
+              parent.companyId,
+              [enriched],
+              childDb,
+            );
+            return {
+              issue: withParentAdjustment(withRelations, null),
+              parentBlockerAdded: false,
+            };
+          }
         }
       }
 
@@ -11718,6 +11909,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
                   eq(issues.privacyParentIssueId, parent.id),
                 ),
             notInArray(issues.status, ["done", "cancelled"]),
+            eq(issues.groupedChild, false),
           ),
         );
       if (childCount >= MAX_CHILD_ISSUES_CREATED_BY_HELPER) {
@@ -12265,6 +12457,10 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
       eq(issues.companyId, companyId), eq(issues.conversationAgentId, agentId), eq(issues.conversationUserId, userId),
     )).then((rows) => rows[0] ?? null),
 
+    lookupIdempotencyKey: lookupIdempotencyKeyImpl,
+
+    voidIdempotencyKey: voidIdempotencyKeyImpl,
+
     create: async (
       companyId: string,
       data: IssueCreateInput,
@@ -12293,6 +12489,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
         actorResponsibleUserId,
         trustExplicitResponsibleUserId,
         idempotencyKey: rawIdempotencyKey,
+        idempotencyRetain,
         allowDuplicate,
         assertCanReuseIssue,
         onDeduplicated,
@@ -12428,27 +12625,41 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
               from ${issueCreateIdempotencyKeys}
               where ${issueCreateIdempotencyKeys.companyId} = ${companyId}
                 and ${issueCreateIdempotencyKeys.createdAt} < ${idempotencyKeyRetentionCutoff.toISOString()}::timestamptz
+                and ${issueCreateIdempotencyKeys.retain} = false
+                and ${issueCreateIdempotencyKeys.state} = 'active'
               order by ${issueCreateIdempotencyKeys.createdAt} asc, ${issueCreateIdempotencyKeys.id} asc
               limit ${ISSUE_CREATE_IDEMPOTENCY_KEY_CLEANUP_BATCH_SIZE}
             )
           `);
 
-          [existingIssue] = await tx
+          const [keyRow] = await tx
             .select()
             .from(issueCreateIdempotencyKeys)
-            .innerJoin(
-              issues,
-              eq(issueCreateIdempotencyKeys.issueId, issues.id),
-            )
             .where(
               and(
                 eq(issueCreateIdempotencyKeys.companyId, companyId),
                 eq(issueCreateIdempotencyKeys.idempotencyKey, idempotencyKey),
               ),
             )
-            .limit(1)
-            .then((rows) => rows.map((row) => row.issues));
-          if (existingIssue) deduplicationReason = "idempotency_key";
+            .limit(1);
+          if (keyRow?.state === "void") {
+            throw conflict("Idempotency key is void", { code: "idempotency_key_void", idempotencyKey });
+          }
+          if (keyRow && keyRow.issueId === null) {
+            if (keyRow.retain) {
+              throw conflict("Idempotency key's issue was deleted", { code: "idempotency_key_deleted", idempotencyKey });
+            }
+            await tx.delete(issueCreateIdempotencyKeys).where(eq(issueCreateIdempotencyKeys.id, keyRow.id));
+          }
+          if (keyRow?.issueId) {
+            [existingIssue] = await tx.select().from(issues).where(eq(issues.id, keyRow.issueId)).limit(1);
+            if (existingIssue) deduplicationReason = "idempotency_key";
+            if (idempotencyRetain && !keyRow.retain) {
+              await tx.update(issueCreateIdempotencyKeys)
+                .set({ retain: true })
+                .where(eq(issueCreateIdempotencyKeys.id, keyRow.id));
+            }
+          }
         }
         if (!existingIssue && deduplicateByTitle) {
           [existingIssue] = await tx
@@ -12463,6 +12674,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
                 ...(parentAdjustment?.applied && requestedParentId
                   ? [eq(issues.privacyParentIssueId, requestedParentId)]
                   : []),
+                eq(issues.groupedChild, issueData.groupedChild ?? false),
                 isNull(issues.hiddenAt),
                 notInArray(issues.status, ["done", "cancelled"]),
                 gte(
@@ -12483,7 +12695,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
           if (idempotencyKey) {
             await tx
               .insert(issueCreateIdempotencyKeys)
-              .values({ companyId, idempotencyKey, issueId: existingIssue.id })
+              .values({ companyId, idempotencyKey, issueId: existingIssue.id, retain: Boolean(idempotencyRetain) })
               .onConflictDoNothing();
           }
           if (deduplicationReason) onDeduplicated?.(deduplicationReason);
@@ -13034,6 +13246,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
             companyId,
             idempotencyKey,
             issueId: issue.id,
+            retain: Boolean(idempotencyRetain),
           });
         }
         if (watchdog) {
@@ -13479,6 +13692,20 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
          * tree changed since that check) is rejected instead of written.
          */
         expectedParentId?: string | null;
+        expectedCurrentLeaf?: IssueUpdatePrecondition | null;
+        // Client-facing compare-and-swap precondition (PATCH `expected`); see
+        // `assertIssueExpectation`. Distinct from `expectedCurrentLeaf` above.
+        expected?: IssueUpdateExpectation;
+        /**
+         * Persist nothing this update derived on its own, so it writes only the
+         * fields the caller named. For a caller whose authority is bounded to
+         * writing a record rather than changing state: such a caller names no
+         * fields at all, which makes every field on the patch server-authored
+         * and the write inert apart from its `updatedAt` bump. Enforced against
+         * the finished patch rather than derivation by derivation — see the
+         * reduction below.
+         */
+        suppressServerDerivedFields?: boolean;
       },
       dbOrTx: any = db,
       postCommitActivityPublications?: ActivityPublication[],
@@ -13507,6 +13734,10 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
         .where(idPredicate)
         .then((rows: Array<typeof issues.$inferSelect>) => rows[0] ?? null);
       if (!existing) return null;
+      assertIssueExpectation(existing, data.expected); // fail fast, before any validation work
+      if (data.groupedChild !== undefined) {
+        throw unprocessable("groupedChild is fixed at creation");
+      }
       let parentAdjustment: IssueParentAdjustment | null = null;
       // A move placed beside its requested parent still inherits that parent's privacy.
       let privacySourceParentId: string | null = null;
@@ -13581,6 +13812,9 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
         expectedParentId: _expectedParentId,
         // Creation provenance never changes after create.
         originIssueId: _originIssueId,
+        expectedCurrentLeaf,
+        expected,
+        suppressServerDerivedFields,
         ...issueData
       } = data;
       if (expectedExecutionStageAttemptId !== undefined && expectedExecutionStageId === undefined) {
@@ -13651,10 +13885,25 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
       // Warm sandbox continuity is runtime bookkeeping, independent of the
       // opt-in UI for creating isolated worktrees. Public updates still obey
       // the feature gate; only the internal shared-workspace binding bypasses it.
-      if (!isolatedWorkspacesEnabled && !options.bindRuntimeSharedWorkspace) {
-        delete issueData.executionWorkspaceId;
-        delete issueData.executionWorkspacePreference;
-        delete issueData.executionWorkspaceSettings;
+      //
+      // The gate withholds isolation; it does not pin a task to an isolated
+      // posture it already holds. A baseline value in any of the three fields
+      // removes configuration rather than introducing any, so it is written
+      // instead of discarded — which is what makes clearing a stale binding and
+      // downgrading a stale isolated posture work. The project picker posts
+      // `executionWorkspaceId: null` on every project change, and the blanket
+      // strip left the task pointing at the previous project's workspace while
+      // answering 200, so the move then failed reference validation.
+      //
+      // The route refuses exactly the complement of what survives here, so a
+      // request that answers 200 is a request that lands.
+      // See `unpersistableGatedExecutionWorkspaceFields`.
+      const gatedExecutionWorkspaceWrite =
+        !isolatedWorkspacesEnabled && !options.bindRuntimeSharedWorkspace;
+      if (gatedExecutionWorkspaceWrite) {
+        for (const field of unpersistableGatedExecutionWorkspaceFields(issueData)) {
+          delete issueData[field];
+        }
       }
 
       if (issueData.status) {
@@ -13733,6 +13982,7 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
             ? await listUnresolvedBlockerIssueIds(
                 dbOrTx,
                 existing.companyId,
+                id,
                 blockedByIssueIds,
               )
             : (dependencyReadiness?.unresolvedBlockerIssueIds ?? []);
@@ -14079,6 +14329,33 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
             parentIssueId: receiptExisting.parentId,
           });
         }
+        assertIssueExpectation(receiptExisting, expected); // authoritative: under the row lock
+        // The blocker half of the precondition, checked here because the row
+        // lock is held from the statement above until this transaction commits.
+        // It is checked whether or not this request writes blockers: the caller
+        // decided to make this write against the blocker list it read, and a
+        // blocker somebody else added since is the same stale-decision case the
+        // column comparisons catch — a request that goes on to replace the list
+        // would erase it outright.
+        if (expectedCurrentLeaf?.blockerIssueIds !== undefined) {
+          const currentBlockerIssueIds = await tx
+            .select({ blockerIssueId: issueRelations.issueId })
+            .from(issueRelations)
+            .where(and(
+              eq(issueRelations.companyId, existing.companyId),
+              eq(issueRelations.relatedIssueId, id),
+              eq(issueRelations.type, "blocks"),
+            ))
+            .then((rows: Array<{ blockerIssueId: string }>) =>
+              [...new Set(rows.map((row) => row.blockerIssueId))].sort());
+          const expectedBlockerIssueIds = [...new Set(expectedCurrentLeaf.blockerIssueIds)].sort();
+          if (currentBlockerIssueIds.join(" ") !== expectedBlockerIssueIds.join(" ")) {
+            throw conflict(
+              "Issue changed since it was read; the update was not applied.",
+              { issueId: id, expected: expectedCurrentLeaf },
+            );
+          }
+        }
         if (actorAgentId && patch.status === "done") {
           const [review] = await tx.select({ id: toolActionRequests.id }).from(toolActionRequests).where(and(eq(toolActionRequests.companyId, existing.companyId), eq(toolActionRequests.issueId, id), inArray(toolActionRequests.status, ["pending", "approved", "executing"]))).limit(1);
           if (review) throw conflict("This task is waiting for a connection review. Finish unrelated work, then yield in_review without retrying the governed call.", { code: "tool_review_pending", actionRequestId: review.id });
@@ -14092,6 +14369,9 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
             ? getIssueRelationSummaryMap(existing.companyId, [id], tx)
             : Promise.resolve(new Map<string, IssueRelationSummaryMap>()),
         ]);
+        // The goal is re-derived on every update, not only on one that names a
+        // goal or a project: an issue carrying no goal of its own is backfilled
+        // with the current fallback.
         const defaultCompanyGoal = await getDefaultCompanyGoal(tx, existing.companyId);
         const [currentProjectGoalId, nextProjectGoalId] = await Promise.all([
           getProjectDefaultGoalId(tx, existing.companyId, existing.projectId),
@@ -14199,6 +14479,38 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
                 (blockedByIssueIds !== undefined || issueData.unblockDescriptor !== undefined)))) {
           patch.statusVersion = sql`${issues.statusVersion} + 1` as unknown as number;
         }
+        // Several fields above may now be on the patch without the caller ever
+        // having named one: that fallback goal, the project behind a workspace
+        // reference the issue already carried, and whatever derivation is added
+        // to this function next. Each is a *server-authored* state change
+        // available to an otherwise empty patch, which is exactly what a caller
+        // holding a record-only grant must not be able to perform.
+        //
+        // So the bound is applied to the finished patch, once, rather than at
+        // each derivation. Turning the derivations off one at a time is what
+        // left the project derivation running after the goal one was fixed, and
+        // it makes every future derivation a new hole. Reducing the patch here
+        // costs those derivations' reads for a caller whose result is discarded —
+        // three indexed lookups on a path taken once per grant — and buys an
+        // invariant that holds without anyone having to remember it.
+        if (suppressServerDerivedFields) {
+          const namedByCaller = Object.keys(issueData).filter(
+            (key) => (issueData as Record<string, unknown>)[key] !== undefined,
+          );
+          if (namedByCaller.length > 0) {
+            // Not a case to handle but a caller out of contract: honouring the
+            // named fields would exceed the bound, and dropping them would make
+            // the write mean something other than what was asked. The routes
+            // that hold such a grant refuse the request before reaching here.
+            throw unprocessable(
+              "An update that must write no server-derived fields cannot write issue fields either",
+              { issueId: id, fields: namedByCaller.sort() },
+            );
+          }
+          for (const key of Object.keys(patch)) {
+            if (key !== "updatedAt") delete (patch as Record<string, unknown>)[key];
+          }
+        }
         if (patch.status !== undefined || patch.completedAt !== undefined || patch.cancelledAt !== undefined) {
           await notifyNativeHarnessBackupExpiration(tx, { companyId: receiptExisting.companyId, issueId: id });
         }
@@ -14294,9 +14606,22 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
         const updated = await tx
           .update(issues)
           .set(patch)
-          .where(idPredicate)
+          // Both halves have to hold: the company guard the caller asked to
+          // carry into every predicate, and the precondition it read the leaf
+          // against. Dropping either one reopens the window it closes.
+          .where(and(idPredicate, ...issueUpdatePreconditionConditions(expectedCurrentLeaf)))
           .returning()
           .then((rows: Array<typeof issues.$inferSelect>) => rows[0] ?? null);
+        // With a precondition, matching no row does not mean the issue is gone —
+        // the caller read it moments ago. It means somebody else wrote it in
+        // between, which is the case the precondition exists to catch, so it has
+        // to be reported rather than folded into "not found".
+        if (!updated && expectedCurrentLeaf) {
+          throw conflict(
+            "Issue changed since it was read; the update was not applied.",
+            { issueId: id, expected: expectedCurrentLeaf },
+          );
+        }
         if (!updated) return null;
         if (explicitWorkspaceFieldsChanged && workspaceSelectionActor && updated.workspaceBindingRevision !== receiptExisting.workspaceBindingRevision) {
           await executionWorkspaceService(tx as unknown as Db).assertTaskWorkspaceUpdateAccess({
@@ -14528,8 +14853,19 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
           runOwnerUserId: actorUserId,
           hasOpenBlockers: enteredBlocked && await hasUnfinishedBlockers(tx, updated),
         });
+        // A settings write on a reused workspace is synced onto that workspace's
+        // own config, and `buildReusedExecutionWorkspaceConfigPatchFromIssueSettings`
+        // emits an explicit `null` for every key it knows. While the gate is off
+        // the only settings values that reach the row are the gate's baseline —
+        // `null`, a bare `shared_workspace` mode, `networkEgress` — none of which
+        // names a config key, so the sync would not update the workspace but
+        // erase its `provisionCommand`, `teardownCommand`, `environmentId` and
+        // `workspaceRuntime` over a request that mentioned none of them. Any task
+        // that has run once carries the binding this would fire on, so the sync
+        // is suppressed for exactly the writes the gate reshaped.
         if (
           issueData.executionWorkspaceSettings !== undefined &&
+          !gatedExecutionWorkspaceWrite &&
           nextExecutionWorkspaceId &&
           nextExecutionWorkspacePreference === "reuse_existing"
         ) {
@@ -16027,6 +16363,15 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
         mirrorToSlack?: boolean;
         /** Optional check invoked inside the comment transaction right after locking the issue row FOR UPDATE. */
         beforeLockedWrite?: (tx: Db) => Promise<void>;
+        // Runs inside the transaction that inserts this comment, immediately
+        // after the insert and before the commit. Throwing rolls the comment
+        // back with whatever it was doing, which is how a caller makes a write
+        // elsewhere in the database conditional on this comment actually
+        // landing — rather than doing it first and needing a compensating undo
+        // for every way the request can end without an insert. Not called on
+        // the run-replay path below, which returns an already-committed comment
+        // and inserts nothing.
+        afterInsert?: (tx: any) => Promise<void>;
       },
       dbOrTx: any = db,
     ): Promise<IssueComment> {
@@ -16307,8 +16652,24 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
               )
             : (options?.metadata ?? null),
         );
+      // Replay suppression: a run that re-sends the same comment gets the row it
+      // already wrote instead of a duplicate. It is only sound while the insert
+      // is the whole of the write. `afterInsert` is a claim that commits with
+      // the row and cannot be reproduced by handing an older row back — the
+      // task-watchdog audit grant is the instance, and it is the case where the
+      // shortcut is actively wrong rather than merely incomplete: the run
+      // comments once while the watched subtree is still stopped, and the
+      // summary it owes after its own recovery can legitimately repeat that
+      // wording. Matching it returns a pre-recovery row as success, so the
+      // mandated post-recovery record is never written and the grant it was
+      // meant to pay for stays unspent and redirectable onto another body.
+      //
+      // Inserting instead cannot double-post. The grant is read as unspent at
+      // admission, so an existing same-body row is necessarily the earlier one;
+      // a racer that committed in between loses the compare-and-set inside
+      // `afterInsert`, which rolls this insert back with it.
       let comment: typeof issueComments.$inferSelect | null = null;
-      if (createdByRunId && !options?.proactiveChatMessage && !(actor.userId && options?.clientRequestId)) {
+      if (createdByRunId && !options?.afterInsert && !options?.proactiveChatMessage && !(actor.userId && options?.clientRequestId)) {
         const existing = await dbOrTx
           .select()
           .from(issueComments)
@@ -16622,6 +16983,9 @@ export function issueService(db: Db, options?: IssueServiceOptions) {
       if (authorType === "user" || actor.userId) {
         await resumeSlackConversation(dbOrTx, issue.companyId, issueId);
       }
+
+      if (options?.afterInsert) await options.afterInsert(dbOrTx);
+
       // Update issue's updatedAt so comment activity is reflected in recency sorting
       await dbOrTx
         .update(issues)
