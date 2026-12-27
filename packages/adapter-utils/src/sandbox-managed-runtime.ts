@@ -721,11 +721,18 @@ function shellQuote(value: string) {
   return `'${value.replace(/'/g, `'\"'\"'`)}'`;
 }
 
+// Synced skills keep their read-only folder modes, and only root can empty a
+// read-only folder. `find` does not follow symlinks, so nothing outside changes.
+function buildRemoveTreeCommand(remotePath: string): string {
+  const target = shellQuote(remotePath);
+  return `{ [ ! -d ${target} ] || find ${target} -type d -exec chmod u+rwx {} +; } && rm -rf ${target}`;
+}
+
 function buildDefaultExtractRuntimeAssetCommand(input: {
   remoteAssetDir: string;
   remoteAssetTar: string;
 }): string {
-  return `rm -rf ${shellQuote(input.remoteAssetDir)} && ` +
+  return `${buildRemoveTreeCommand(input.remoteAssetDir)} && ` +
     `mkdir -p ${shellQuote(input.remoteAssetDir)} && ` +
     `tar -xf ${shellQuote(input.remoteAssetTar)} -C ${shellQuote(input.remoteAssetDir)} && ` +
     `rm -f ${shellQuote(input.remoteAssetTar)}`;

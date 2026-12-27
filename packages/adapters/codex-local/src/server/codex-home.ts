@@ -59,16 +59,21 @@ asset_tar=$2
 runtime_root=$3
 mkdir -p "$home"
 chmod 700 "$home"
+# Synced skill folders are read-only, and only root can empty those as they are.
+remove_tree() {
+  if [ -d "$1" ]; then find "$1" -type d -exec chmod u+rwx {} +; fi
+  rm -rf -- "$1"
+}
 incoming=$(mktemp -d "$home/.paperclip-home-refresh.XXXXXX")
-trap 'rm -rf -- "$incoming"' EXIT
+trap 'remove_tree "$incoming"' EXIT
 trap 'exit 1' HUP INT TERM
 ${prepare}
 for name in ${CODEX_SYNC_ALLOWLIST.map(shellQuote).join(" ")}; do
   if [ -e "$incoming/$name" ] || [ -L "$incoming/$name" ]; then
-    if [ -d "$home/$name" ] || [ -L "$home/$name" ]; then rm -rf -- "$home/$name"; fi
+    if [ -d "$home/$name" ] || [ -L "$home/$name" ]; then remove_tree "$home/$name"; fi
     mv -f -- "$incoming/$name" "$home/$name"
   else
-    rm -rf -- "$home/$name"
+    remove_tree "$home/$name"
   fi
 done`;
       return `sh -c ${shellQuote(script)} -- ${shellQuote(assetDir)} ${shellQuote(assetTarPath)} ${shellQuote(runtimeRootDir)}`;
