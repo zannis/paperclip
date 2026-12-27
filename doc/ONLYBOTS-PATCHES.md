@@ -479,14 +479,21 @@ fork's pull request checks; its changes are marked "second pass" below.
 - **Fork pull request checks.** `low-trust-task-privacy-routes.test.ts` mocks
   the assignment wakeup module with the queue's `issueAssignmentWakeupFires`.
   `tests/runner-e2e/workflow-security.test.ts` accepts the fork's local
-  `pr-trusted.yml` call. These checks stay red on the fork:
-  `prepare-report-lock.test.ts` and the SDK public input and reference pins
-  (`source-sdk-public-inputs.test.mjs`, `source-sdk-public-type.test.ts`),
-  which accept only the sha256 of upstream's own lockfile, so a queue that
-  changes a dependency pin cannot regenerate them; the lockfile policy check,
-  on a pull request whose base is not `patches/onlybots`; and
+  `pr-trusted.yml` call. These checks stay red on the fork: the lockfile
+  policy check, on a pull request whose base is not `patches/onlybots`; and
   `scripts/ci/test-selection-inputs.test.mjs`, which upstream's drizzle-orm
   0.45.4 bump broke for upstream's pull requests too.
+- **Report lock and SDK source pins.** `tests/runner-e2e/report-lock.json`
+  admits one lockfile by hash, and its refresh accepts only upstream's own, so
+  the queue admits its lockfile by hand. Repeat this after a rebase or any
+  change to `pnpm-lock.yaml`:
+  1. Review `git diff <upstream base> -- pnpm-lock.yaml`. Every package version
+     it adds needs a reason.
+  2. Set `inputSha256` and `outputSha256` to the committed lockfile's sha256,
+     describe the review in `basis`, and commit.
+  3. Run `node tests/runner-e2e/source-sdk-public-inputs.mjs $(git rev-parse HEAD) --write`
+     and commit the registry. A change under `packages/shared/src` or
+     `packages/plugins/sdk/src` needs only this step.
 - **Second pass, smaller ports.** The npm override generator no longer reads
   the `>` of a version range (`zod@>=4.0.0 <4.6.6`) as the parent>child
   separator, which had failed the canary dry run and would have failed a git
