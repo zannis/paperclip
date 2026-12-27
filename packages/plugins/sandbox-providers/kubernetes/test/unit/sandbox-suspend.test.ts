@@ -313,13 +313,19 @@ describe("resumeSuspendableSandbox", () => {
     expect(cluster.core.replaceNamespacedSecret).not.toHaveBeenCalled();
   });
 
-  it("claims epoch 0 on a Sandbox nothing has stamped when the server supplies none", async () => {
+  it("claims epoch 1 on a Sandbox nothing has stamped, past the acquire's epoch 0", async () => {
     const cluster = fakeCluster({ replicas: 1 });
 
     const result = await resumeSuspendableSandbox(cluster.clients, { ...BASE, ...REFRESH, epoch: null });
 
-    expect(result).toEqual({ outcome: "ready", podName: "pc-abc", coldStart: false, epoch: 0 });
-    expect(cluster.cr?.metadata.annotations[RESUME_EPOCH_ANNOTATION]).toBe("0");
+    expect(result).toEqual({ outcome: "ready", podName: "pc-abc", coldStart: false, epoch: 1 });
+    expect(cluster.cr?.metadata.annotations[RESUME_EPOCH_ANNOTATION]).toBe("1");
+
+    // The acquiring run's stop arrives late: the first resume already owns the Sandbox.
+    await expect(
+      stopSuspendableSandbox(cluster.clients, { ...BASE, epoch: 0 }),
+    ).rejects.toBeInstanceOf(SandboxStopSupersededError);
+    expect(cluster.cr?.spec.replicas).toBe(1);
   });
 
   it("claims one past the newest stop or resume, so a stop at the same epoch does not fence it", async () => {

@@ -347,7 +347,8 @@ export async function resumeSuspendableSandbox(
   const resumeEpochFor = (cr: SandboxObject): number => {
     const stopEpoch = readEpoch(cr, STOP_EPOCH_ANNOTATION);
     const resumeEpoch = readEpoch(cr, RESUME_EPOCH_ANNOTATION);
-    if (input.epoch === null) return Math.max(stopEpoch, resumeEpoch) + 1;
+    // An unstamped Sandbox still belongs to its acquire, which is epoch 0.
+    if (input.epoch === null) return Math.max(stopEpoch, resumeEpoch, 0) + 1;
     if (stopEpoch >= input.epoch) {
       throw new SandboxResumeFencedError(input.name, input.epoch, stopEpoch);
     }
