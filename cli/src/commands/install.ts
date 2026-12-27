@@ -281,20 +281,25 @@ export async function installGitPayload(repo: string, sha: string, runCommand: C
     await runCommand("bash", ["scripts/build-npm.sh", "--skip-checks", "--skip-typecheck"], { cwd: checkoutPath, env: buildEnv(), maxBuffer: 32 * 1024 * 1024 });
     await runCommand("corepack", ["pnpm", "-r", "--filter", "@paperclipai/server...", "--if-present", "run", "build"], { cwd: checkoutPath, env: buildEnv(), maxBuffer: 32 * 1024 * 1024 });
     const metadata = JSON.parse(fs.readFileSync(path.join(checkoutPath, "cli", "package.json"), "utf8")) as { version: string; overrides?: Record<string, unknown> };
-    const workspacePackages = resolveGitInstallWorkspacePackages(checkoutPath);
-    for (const [index, workspacePackage] of workspacePackages.entries()) {
-      const packageDir = path.join(checkoutPath, workspacePackage.dir);
+    const packBundledPackage = async (packageDir: string, stagedPackage: string): Promise<boolean> => {
       const packageJson = JSON.parse(fs.readFileSync(path.join(packageDir, "package.json"), "utf8")) as { bundleDependencies?: string[]; bundledDependencies?: string[] };
       const bundledDependencies = packageJson.bundleDependencies ?? packageJson.bundledDependencies ?? [];
-      if (bundledDependencies.length > 0) {
-        const stagedPackage = path.join(stagingRoot, `workspace-package-${index}`);
-        await runCommand(process.execPath, [path.join(checkoutPath, "scripts", "prepare-bundled-package.mjs"), packageDir, stagedPackage], { cwd: checkoutPath, env: buildEnv(), maxBuffer: 32 * 1024 * 1024 });
-        await runCommand("npm", ["pack", stagedPackage, "--pack-destination", stagingRoot], { cwd: checkoutPath, env: buildEnv(), maxBuffer: 16 * 1024 * 1024 });
-      } else {
+      if (bundledDependencies.length === 0) return false;
+      await runCommand(process.execPath, [path.join(checkoutPath, "scripts", "prepare-bundled-package.mjs"), packageDir, stagedPackage], { cwd: checkoutPath, env: buildEnv(), maxBuffer: 32 * 1024 * 1024 });
+      await runCommand("npm", ["pack", stagedPackage, "--pack-destination", stagingRoot], { cwd: checkoutPath, env: buildEnv(), maxBuffer: 16 * 1024 * 1024 });
+      return true;
+    };
+    const workspacePackages = resolveGitInstallWorkspacePackages(checkoutPath);
+    for (const [index, workspacePackage] of workspacePackages.entries()) {
+      if (!(await packBundledPackage(path.join(checkoutPath, workspacePackage.dir), path.join(stagingRoot, `workspace-package-${index}`)))) {
         await runCommand("corepack", ["pnpm", "--dir", workspacePackage.dir, "pack", "--pack-destination", stagingRoot], { cwd: checkoutPath, env: buildEnv({ PAPERCLIP_RELEASE_REUSE_UI_DIST: "1" }), maxBuffer: 32 * 1024 * 1024 });
       }
     }
-    await runCommand("npm", ["pack", "--pack-destination", stagingRoot], { cwd: path.join(checkoutPath, "cli"), env: buildEnv(), maxBuffer: 16 * 1024 * 1024 });
+    const cliDir = path.join(checkoutPath, "cli");
+    // npm pack crashes on pnpm's symlinked node_modules when the package bundles dependencies.
+    if (!(await packBundledPackage(cliDir, path.join(stagingRoot, "cli-package")))) {
+      await runCommand("npm", ["pack", "--pack-destination", stagingRoot], { cwd: cliDir, env: buildEnv(), maxBuffer: 16 * 1024 * 1024 });
+    }
     const tarballs = fs.readdirSync(stagingRoot).filter((entry) => entry.endsWith(".tgz"));
     const cliTarball = tarballs.find((entry) => entry === `paperclipai-${metadata.version}.tgz`);
     const workspaceTarballs = tarballs.filter((entry) => entry !== cliTarball);
