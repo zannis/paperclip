@@ -186,6 +186,27 @@ describePostgres("assigned-work invariant sweep", () => {
     expect((await db.select().from(issues).where(eq(issues.id, issueId)))[0].status).toBe("in_progress");
   }, 60_000);
 
+  it("leaves a block its own running run just set until the block has been recorded", async () => {
+    const f = await seedCompany();
+    const issueId = await f.issue({ status: "blocked", blockedTransitionAt: new Date(),
+      unblockDescriptor: { owner: { agentId: f.agentId }, action: "Board follow-up" } });
+    const parking = await f.run(issueId, { status: "running", errorCode: null, livenessState: null, finishedAt: null });
+    const recovery = recoveryService(db, { enqueueWakeup: wakeQueue().enqueueWakeup });
+    const status = async () => (await db.select().from(issues).where(eq(issues.id, issueId)))[0].status;
+
+    // The status commits before its activity entry: nothing says yet who set the block.
+    const early = await recovery.assignedWork.checkIssue({ companyId: f.companyId, issueId });
+    expect(early).toMatchObject({ outcome: "settling" });
+    expect(early.retryAt!.getTime()).toBeGreaterThan(Date.now());
+    expect(await status()).toBe("blocked");
+
+    // An old block behind a live run that nobody declared is still lifted.
+    await db.update(issues).set({ blockedTransitionAt: new Date(Date.now() - 60_000) }).where(eq(issues.id, issueId));
+    expect(await recovery.assignedWork.checkIssue({ companyId: f.companyId, issueId }))
+      .toMatchObject({ outcome: "repaired", verdict: { reason: "blocked_with_live_run", runId: parking.id } });
+    expect(await status()).toBe("in_progress");
+  }, 60_000);
+
   it("a recovery block whose task already has a queued run is lifted without a second run", async () => {
     const f = await seedCompany();
     const blockedAt = new Date(Date.now() - 20 * 60_000);
