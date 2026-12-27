@@ -1,3 +1,4 @@
+import { REDRAW_PROMPT_FRAME, REDRAW_SUCCESS_FRAME, REDRAW_TOKEN } from "./setup-token-redraw.fixture.js";
 import { describe, expect, it, vi } from "vitest";
 import { SETUP_TOKEN_PROMPT } from "./setup-token-parse.js";
 import {
@@ -496,5 +497,21 @@ describe("runSetupTokenLogin", () => {
 
   it("exposes the fixed setup-token command", () => {
     expect(CLAUDE_SETUP_TOKEN_COMMAND).toBe("claude setup-token");
+  });
+});
+
+describe("runSetupTokenLogin with a partial redraw", () => {
+  it("delivers the token when the success frame redraws only the changed cells", async () => {
+    const { driver } = createFakeDriver({ chunks: [REDRAW_PROMPT_FRAME, REDRAW_SUCCESS_FRAME], exitCode: 0 });
+    let delivered = "";
+    const result = await runSetupTokenLogin(driver, {
+      timeoutMs: 1_000,
+      codeSubmitSettleMs: 0,
+      onPrompt: () => {},
+      provideCode: async () => BROWSER_CODE,
+      onCredential: async (bytes) => { delivered = bytes.toString("utf8"); },
+    });
+    expect(result.outcome).toBe("success");
+    expect(delivered).toBe(REDRAW_TOKEN);
   });
 });
