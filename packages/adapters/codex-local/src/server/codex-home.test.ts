@@ -1234,7 +1234,12 @@ process.stdin.on("end", () => {
       await fs.writeFile(path.join(remoteHome, "state_5.sqlite"), "native-session-index");
       await fs.writeFile(path.join(remoteHome, "config.json"), "stale-managed-config");
       if (mergeAuth) await fs.writeFile(path.join(remoteHome, "auth.json"), rotatedAuth);
+      const staleSkill = path.join(remoteHome, "skills", "stale");
+      await fs.mkdir(staleSkill, { recursive: true });
+      await fs.writeFile(path.join(staleSkill, "SKILL.md"), "stale");
+      await fs.chmod(staleSkill, 0o555);
       const second = await stage("second");
+      await expect(fs.access(staleSkill)).rejects.toThrow();
       expect(second.assetDirs.home).toBe(remoteHome);
       for (const dir of ["sessions", "archived_sessions"]) {
         expect(await fs.readFile(path.join(remoteHome, dir, "conversation.jsonl"), "utf8")).toBe(`saved-${dir}`);

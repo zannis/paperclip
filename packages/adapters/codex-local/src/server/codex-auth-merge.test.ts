@@ -1,5 +1,5 @@
 import { execFile as execFileCallback } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -401,6 +401,27 @@ describe("codex home auth merge on sandbox asset extract", () => {
 
     expect(result.finalAuth).toBe(imageAuth);
     expect(result.finalMode).toBe(0o600);
+  });
+
+  it("replaces a previous home that holds read-only skill folders", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "paperclip-codex-read-only-"));
+    const stage = path.join(root, "stage"), home = path.join(root, "home"), tar = path.join(root, "home.tar");
+    const stale = path.join(home, "skills", "stale");
+    try {
+      await mkdir(stage, { recursive: true });
+      await mkdir(stale, { recursive: true });
+      await writeFile(path.join(stage, "config.toml"), "fresh");
+      await writeFile(path.join(stale, "SKILL.md"), "stale");
+      await chmod(stale, 0o555);
+      await execFile("tar", ["-cf", tar, "-C", stage, "."]);
+      await execFile("sh", [fileURLToPath(new URL("./codex-auth-merge-extract.sh", import.meta.url)), home, tar],
+        { env: { ...process.env, HOME: path.join(root, "no-login") } });
+      await expect(readFile(path.join(home, "config.toml"), "utf8")).resolves.toBe("fresh");
+      await expect(readFile(path.join(stale, "SKILL.md"), "utf8")).rejects.toThrow();
+    } finally {
+      await chmod(stale, 0o755).catch(() => {});
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("prefers shipped host auth over the image's own login", async () => {

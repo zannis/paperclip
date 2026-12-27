@@ -17,8 +17,15 @@ preserve_auth="$preserve_dir/$auth_name"
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
 decision_script="$script_dir/codex-auth-merge-decision.cjs"
 
+# Synced skill folders are read-only, and only root can empty those as they are.
+remove_tree() {
+  if [ -d "$1" ]; then find "$1" -type d -exec chmod u+rwx {} +; fi
+  rm -rf "$1"
+}
+
 cleanup() {
-  rm -rf "$stage_root" "$asset_tar"
+  remove_tree "$stage_root"
+  rm -f "$asset_tar"
 }
 trap cleanup EXIT HUP INT TERM
 rm -rf "$stage_root" &&
@@ -47,7 +54,7 @@ if [ "$keep_sandbox" -eq 1 ]; then
   fi
 fi
 
-rm -rf "$asset_dir" || exit 1
+remove_tree "$asset_dir" || exit 1
 mkdir -p "$asset_dir" || exit 1
 find "$stage_dir" -mindepth 1 -maxdepth 1 ! -name "$auth_name" -exec mv -f -- {} "$asset_dir/" \; || exit 1
 
