@@ -335,6 +335,8 @@ export async function runSetupTokenLogin(
       if (prompt) {
         promptSurfaced = true;
         bracketedPaste = buffer.lastIndexOf("\x1b[?2004h") > buffer.lastIndexOf("\x1b[?2004l");
+        // The success screen redraws only the cells that differ from this frame.
+        tokenBuffer = buffer;
         buffer = "";
         onPrompt(prompt);
         log("[paperclip] Setup-token login: surfaced the sign-in prompt.");
