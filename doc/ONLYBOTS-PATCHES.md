@@ -524,6 +524,10 @@ fork's pull request checks; its changes are marked "second pass" below.
   resume claims one past the newest stop or resume stamped on the Sandbox and
   returns it in the lease metadata, which the server stores and hands back on
   the stop. A supplied epoch is fenced as before.
+  The lease also recorded the run's adapter as `adapterType`, an environment
+  config key that defaults to `claude_local`; Paperclip matches a lease's
+  metadata against that config, so no other adapter ever reused a kept lease.
+  The provider now writes `runAdapterType`.
 
 On the rebased tip, with Node 24.15.0 and pnpm 9.15.4: `pnpm -r typecheck`
 passes, and the 106 test files the queue touches pass apart from

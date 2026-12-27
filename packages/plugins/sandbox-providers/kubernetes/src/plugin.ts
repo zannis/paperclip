@@ -261,7 +261,7 @@ async function resumeKeptWorkspaceLease(input: {
   // resume claims the next one from the Sandbox and the lease carries it.
   const epoch = readLeaseSandboxEpoch(params.leaseMetadata);
   const adapterType = resolveRunAdapterType(
-    typeof params.leaseMetadata?.adapterType === "string" ? params.leaseMetadata.adapterType : undefined,
+    typeof params.leaseMetadata?.runAdapterType === "string" ? params.leaseMetadata.runAdapterType : undefined,
     input.config.adapterType,
   );
   const scopedNetworkEgress = parseScopedNetworkEgressGrant({
@@ -308,7 +308,7 @@ async function resumeKeptWorkspaceLease(input: {
         : null,
     scopedNetworkEgress,
     nativeFileSyncUnsupported: false,
-    adapterType,
+    runAdapterType: adapterType,
     workspaceSurvivesStop: true,
   };
   return {
@@ -585,7 +585,7 @@ const plugin = definePlugin({
       // exposes one. Flag the job backend so the server keeps the base64 fallback
       // rather than routing its sync to a hook that would reject immediately.
       nativeFileSyncUnsupported: config.backend !== "sandbox-cr",
-      adapterType: effectiveAdapterType,
+      runAdapterType: effectiveAdapterType,
       workspaceSurvivesStop: leaseWorkspaceSurvivesStop(config),
     };
 
@@ -675,8 +675,8 @@ const plugin = definePlugin({
       // See acquireLease: only the sandbox-cr backend has a pod-exec channel for
       // native sync, so a resumed job lease must keep the base64 fallback.
       nativeFileSyncUnsupported: leaseBackend !== "sandbox-cr",
-      ...(typeof params.leaseMetadata?.adapterType === "string"
-        ? { adapterType: params.leaseMetadata.adapterType }
+      ...(typeof params.leaseMetadata?.runAdapterType === "string"
+        ? { runAdapterType: params.leaseMetadata.runAdapterType }
         : {}),
       // The server rebuilds the lease row from this metadata. Say explicitly
       // that a stop cannot keep this lease's files, so it is never routed to

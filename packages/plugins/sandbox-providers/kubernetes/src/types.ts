@@ -118,8 +118,12 @@ export interface KubernetesLeaseMetadata {
    * sync may be used when the worker advertises the verbs.
    */
   nativeFileSyncUnsupported?: boolean;
-  /** Adapter this Sandbox was built for; a cold resume rebuilds its env from it. */
-  adapterType?: string;
+  /**
+   * Adapter this Sandbox was built for; a cold resume rebuilds its env from it.
+   * Not `adapterType`: Paperclip reuses a lease only while its metadata equals
+   * the environment config key by key, and `adapterType` is a config key.
+   */
+  runAdapterType?: string;
   /**
    * True when /workspace is the Sandbox's PVC, so a stop (replicas 0) keeps
    * the files. Set at acquire and carried through resume, never re-derived

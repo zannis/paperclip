@@ -40,7 +40,7 @@ function flaggedMetadata(overrides: Record<string, unknown> = {}): Record<string
     phase: "Running",
     backend: "sandbox-cr",
     remoteCwd: "/workspace",
-    adapterType: "claude_local",
+    runAdapterType: "claude_local",
     workspaceSurvivesStop: true,
     sandboxEpoch: 4,
     scopedNetworkPolicyName: null,
@@ -144,7 +144,7 @@ describe("onEnvironmentResumeLease for a lease whose workspace survives a stop",
     expect(lease.providerLeaseId).toBe("pc-abc");
     expect(lease.metadata).toEqual(expect.objectContaining({
       workspaceSurvivesStop: true,
-      adapterType: "claude_local",
+      runAdapterType: "claude_local",
       remoteCwd: "/workspace",
       podName: "pc-abc",
       coldResumed: true,
@@ -159,6 +159,18 @@ describe("onEnvironmentResumeLease for a lease whose workspace survives a stop",
         PAPERCLIP_NETWORK_EGRESS_POLICY: "kubernetes-default-deny",
       }),
     }));
+  });
+
+  it("keeps a run's adapter apart from the environment's adapterType, which Paperclip matches leases on", async () => {
+    h.resume.mockResolvedValue({ outcome: "ready", podName: "pc-abc", coldStart: false, epoch: 1 });
+
+    const lease = await plugin.definition.onEnvironmentResumeLease!({
+      ...BASE,
+      leaseMetadata: flaggedMetadata({ adapterType: "claude_local", runAdapterType: "codex_local" }),
+    });
+
+    expect(lease.metadata).toEqual(expect.objectContaining({ runAdapterType: "codex_local" }));
+    expect(lease.metadata).not.toHaveProperty("adapterType");
   });
 
   it("reports a re-created volume as a workspace identity mismatch, not a silent resume", async () => {
