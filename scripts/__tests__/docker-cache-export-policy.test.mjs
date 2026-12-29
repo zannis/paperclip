@@ -123,6 +123,20 @@ test("non-master refs (release tags) never overwrite shared master buildcache", 
   }
 });
 
+test("the fork queue branch exports the cache its next build reads", () => {
+  assert.deepEqual(decideDockerCacheExport({
+    eventName: "push",
+    ref: "refs/heads/patches/onlybots",
+    cacheRef: CACHE_REF,
+    runnerImageMode: "inline",
+  }), {
+    shouldExport: true,
+    cacheTo: `type=registry,ref=${CACHE_REF},mode=max`,
+    cacheLabel: "",
+    reason: "fork-queue-ref",
+  });
+});
+
 test("decideDockerCacheExport skips export on master when content-addressed cache key and history are clean", () => {
   const decision = decideDockerCacheExport({
     eventName: "push",
@@ -268,18 +282,18 @@ test("Dockerfile keeps stable provider-pack archives and cloud plugins in linked
   assert.match(buildStage, /RUN rm -rf tests doc docs maps packages\/paperclip-runner\/runner/);
 
   const packStage = stageBody("runner-provider-pack");
-  assert.match(packStage, /\/provider-pack-archives-stable\/provider-pack\.archives/);
+  assert.match(packStage, /\/provider-pack-archives-stable\/opt\/paperclip-runner\/provider-pack\.archives/);
   assert.match(packStage, /find \/provider-pack-large -exec touch -h -d @0/);
   assert.match(packStage, /find \/provider-pack-archives-stable -exec touch -h -d @0/);
 
   const productionStage = stageBody("production");
   assert.match(
     productionStage,
-    /COPY --link --chown=0:0 --from=runner-provider-pack \/provider-pack-large\/ \/opt\/paperclip-runner\/provider-pack\//,
+    /COPY --link --chown=0:0 --from=runner-provider-pack \/provider-pack-large\/ \/$/m,
   );
   assert.match(
     productionStage,
-    /COPY --link --chown=0:0 --from=runner-provider-pack \/provider-pack-archives-stable\/ \/opt\/paperclip-runner\//,
+    /COPY --link --chown=0:0 --from=runner-provider-pack \/provider-pack-archives-stable\/ \/$/m,
   );
 
   const cloudStage = stageBody("cloud");
