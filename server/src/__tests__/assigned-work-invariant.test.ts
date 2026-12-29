@@ -197,7 +197,7 @@ describePostgres("assigned-work invariant sweep", () => {
     // The status commits before its activity entry: nothing says yet who set the block.
     const early = await recovery.assignedWork.checkIssue({ companyId: f.companyId, issueId });
     expect(early).toMatchObject({ outcome: "settling" });
-    expect(early.retryAt!.getTime()).toBeGreaterThan(Date.now());
+    expect(early!.retryAt!.getTime()).toBeGreaterThan(Date.now());
     expect(await status()).toBe("blocked");
 
     // An old block behind a live run that nobody declared is still lifted.
