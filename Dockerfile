@@ -400,9 +400,10 @@ FROM base AS runner-provider-pack
 # corresponding stable transport archives (.tar.zst for non-dist/ files) to
 # their own trees so production can copy them as linked layers that stay
 # identical between commits. Normalized mtimes keep those layers' bytes
-# identical when this stage reruns.
+# identical when this stage reruns. Both trees hold the full target path:
+# `COPY --link` stamps any parent directory it creates with the build time.
 RUN --mount=type=bind,from=runner-artifacts,target=/runner-artifacts \
-  mkdir -p /provider-pack /provider-pack-large /provider-pack-archives-stable/provider-pack.archives /provider-pack-transport \
+  mkdir -p /provider-pack /provider-pack-large/opt/paperclip-runner/provider-pack /provider-pack-archives-stable/opt/paperclip-runner/provider-pack.archives /provider-pack-transport \
   && if [ -f /runner-artifacts/provider-pack/provider-pack.json ]; then \
     cp -a /runner-artifacts/provider-pack/. /provider-pack/ \
       && cp -a /runner-artifacts/provider-pack.archives /runner-artifacts/provider-pack.archive.json /provider-pack-transport/; \
@@ -414,11 +415,11 @@ RUN --mount=type=bind,from=runner-artifacts,target=/runner-artifacts \
   fi \
   && if [ -f /provider-pack-transport/provider-pack.archive.json ]; then \
     node -e 'for (const [index, file] of require("/provider-pack-transport/provider-pack.archive.json").files.entries()) if (!file.path.startsWith("dist/")) console.log(index)' > /tmp/stable-archives \
-      && while read -r index; do mv "/provider-pack-transport/provider-pack.archives/$index.tar.zst" /provider-pack-archives-stable/provider-pack.archives/; done < /tmp/stable-archives \
+      && while read -r index; do mv "/provider-pack-transport/provider-pack.archives/$index.tar.zst" /provider-pack-archives-stable/opt/paperclip-runner/provider-pack.archives/; done < /tmp/stable-archives \
       && rm /tmp/stable-archives; \
   fi \
   && cd /provider-pack \
-  && find . -type f -size +1048575c -exec sh -c 'mkdir -p "/provider-pack-large/$(dirname "$1")" && mv "$1" "/provider-pack-large/$1"' _ {} \; \
+  && find . -type f -size +1048575c -exec sh -c 'mkdir -p "/provider-pack-large/opt/paperclip-runner/provider-pack/$(dirname "$1")" && mv "$1" "/provider-pack-large/opt/paperclip-runner/provider-pack/$1"' _ {} \; \
   && find /provider-pack-large -exec touch -h -d @0 {} + \
   && find /provider-pack-archives-stable -exec touch -h -d @0 {} + \
   && find /provider-pack /provider-pack-transport -exec touch -h -d @0 {} +
@@ -548,8 +549,8 @@ COPY --link --chown=${USER_UID}:${USER_GID} --from=prod-deps /app/node_modules /
 # probe and staging/production deploys) to re-download and re-extract them and
 # forced BuildKit to materialize the 2.18 GB runner-provider-pack stage on
 # every commit.
-COPY --link --chown=0:0 --from=runner-provider-pack /provider-pack-large/ /opt/paperclip-runner/provider-pack/
-COPY --link --chown=0:0 --from=runner-provider-pack /provider-pack-archives-stable/ /opt/paperclip-runner/
+COPY --link --chown=0:0 --from=runner-provider-pack /provider-pack-large/ /
+COPY --link --chown=0:0 --from=runner-provider-pack /provider-pack-archives-stable/ /
 COPY --link --chown=0:0 --from=runner-provider-pack /provider-pack /opt/paperclip-runner/provider-pack
 COPY --link --chown=0:0 --from=runner-provider-pack /provider-pack-transport/ /opt/paperclip-runner/
 ENV PAPERCLIP_RUNNER_REMOTE_PROVIDER_PACK_PATH=/opt/paperclip-runner/provider-pack

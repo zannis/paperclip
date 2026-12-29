@@ -196,8 +196,8 @@ describe("Standard image remote provider pack", () => {
     expect(pack).toContain("mkdir -p /provider-pack");
     expect(pack).toContain("Skipping remote provider pack");
     expect(production.match(/^COPY .*--from=runner-provider-pack .*$/gm)).toEqual([
-      "COPY --link --chown=0:0 --from=runner-provider-pack /provider-pack-large/ /opt/paperclip-runner/provider-pack/",
-      "COPY --link --chown=0:0 --from=runner-provider-pack /provider-pack-archives-stable/ /opt/paperclip-runner/",
+      "COPY --link --chown=0:0 --from=runner-provider-pack /provider-pack-large/ /",
+      "COPY --link --chown=0:0 --from=runner-provider-pack /provider-pack-archives-stable/ /",
       "COPY --link --chown=0:0 --from=runner-provider-pack /provider-pack /opt/paperclip-runner/provider-pack",
       "COPY --link --chown=0:0 --from=runner-provider-pack /provider-pack-transport/ /opt/paperclip-runner/",
     ]);
