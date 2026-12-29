@@ -45,6 +45,9 @@ const ISO_WEEK_EPOCH_RE = /^\d{4}-W\d{2}$/;
 
 export const BUILDCACHE_KEY_LABEL = "io.github.paperclipai.buildcache.key";
 
+// The fork publishes from this branch; no other repository builds it.
+const FORK_QUEUE_REF = "refs/heads/patches/onlybots";
+
 /**
  * Exact repository-relative paths read by Dockerfile stages whose layers are
  * meant to stay cached across master commits (`base`, `tailscale-client`,
@@ -164,6 +167,15 @@ export function decideDockerCacheExport({
   }
   const normalizedCacheRef = cacheRef.trim();
   const validCurrentKey = typeof currentKey === "string" && HEX_64_RE.test(currentKey) ? currentKey : null;
+
+  if (ref === FORK_QUEUE_REF) {
+    return {
+      shouldExport: true,
+      cacheTo: `type=registry,ref=${normalizedCacheRef},mode=max`,
+      cacheLabel: "",
+      reason: "fork-queue-ref",
+    };
+  }
 
   // Release tags and non-master refs read the shared master cache via
   // cache-from but must never overwrite it (concurrent older release builds

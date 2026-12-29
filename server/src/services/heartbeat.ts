@@ -39,6 +39,7 @@ import { registerObsoletePolicyReviewWork } from "./native-runtime/obsolete-poli
 import { registerCancelledWorkspacePreservationWork } from "./native-runtime/native-failed-workspace-recovery.js";
 import { readUpgradeReadiness } from "./heartbeat/upgrade-readiness.js";
 import { DELIVERY_QUEUES } from "./delivery-work-notifications.js";
+import { assertManagedAiGateReachesRemoteTarget } from "./managed-ai-gate-settings.js";
 import { writeExecutionControl } from "./execution-control-notifications.js";
 import { readFreshWorkspaceReadiness, verifyRetryWorkspace, type ContinuationReadiness } from "./fresh-workspace-continuation.js";
 import { settleFailedNativeRecoveryPreparation } from "./native-runtime/native-recovery-preparation-failure.js";
@@ -546,9 +547,12 @@ import {
 } from "./run-scratch.js";
 import {
   applyDefaultIsolatedExecutionWorkspacePolicy,
+  applyLowTrustWorkspaceIsolation,
   buildExecutionWorkspaceAdapterConfig,
+  describeSuppressedProjectExecutionWorkspacePolicy,
   parseIssueAssigneeAdapterOverrides,
   gateProjectExecutionWorkspacePolicy,
+  issueExecutionWorkspaceModeForPersistedWorkspace,
   parseIssueExecutionWorkspaceSettings,
   resolveExecutionWorkspaceMode,
   selectEnvironmentExecutionWorkspaceSettings,
@@ -3224,12 +3228,11 @@ export function heartbeatService(
         legacyUseProjectWorkspace:
           issueAssigneeOverrides?.useProjectWorkspace ?? null,
       });
+      const lowTrustReview = trustPreset.kind === "low_trust_review";
       const workspaceInputs = () => {
         const requestedExecutionWorkspaceMode = freshWorkspace?.mode === "fresh_isolated_workspace"
-          ? "isolated_workspace" : trustPreset.kind === "low_trust_review" &&
-          resolvedExecutionWorkspaceMode === "shared_workspace"
-            ? "isolated_workspace"
-            : resolvedExecutionWorkspaceMode;
+          ? "isolated_workspace"
+          : applyLowTrustWorkspaceIsolation(resolvedExecutionWorkspaceMode, lowTrustReview);
         const issueRef = issueContext
           ? {
               id: issueContext.id,
@@ -3588,6 +3591,17 @@ export function heartbeatService(
         } catch (error) {
           throw classifyManagedProjectAuthFailure(error, agent.id);
         }
+        // The gate seeded into the private config dir was checked against this
+        // server, because the execution target is only known here. A remote
+        // target stages that config dir into its sandbox but nothing else from
+        // the host, so re-assert the carried hooks now. Outside the catch
+        // above on purpose: an unreachable gate is not a project-auth conflict,
+        // and it must fail with its own message.
+        if (executionTarget?.kind === "remote" && managedAiRuntime.gate)
+          assertManagedAiGateReachesRemoteTarget({
+            hookCommands: managedAiRuntime.gate.hookCommands,
+            environmentName: selectedEnvironmentForConfig?.name ?? null,
+          });
       }
       const remoteExecution = realizationResult.remoteExecution;
       if (nativeChatWorkspaceScope && materializeNativeChatWorktree) {
@@ -3858,7 +3872,63 @@ export function heartbeatService(
         },
       });
       const runtimeSessionParams = runtimeSessionResolution.sessionParams;
+      const suppressedProjectExecutionWorkspacePolicyWarning =
+        describeSuppressedProjectExecutionWorkspacePolicy({
+          projectPolicy: parsedProjectExecutionWorkspacePolicy,
+          issueSettings: parsedIssueExecutionWorkspaceSettings,
+          legacyUseProjectWorkspace:
+            issueAssigneeOverrides?.useProjectWorkspace ?? null,
+          agentConfig: config,
+          lowTrustReview,
+          isolatedWorkspacesEnabled,
+          resolvedWorkspace: {
+            mode: requestedExecutionWorkspaceMode,
+            source: resolvedWorkspace.source,
+            baseCwdFallback: resolvedWorkspace.baseCwdFallback,
+            restoredWorkspaceMode:
+              reusedExecutionWorkspace && reusableExistingExecutionWorkspace
+                ? issueExecutionWorkspaceModeForPersistedWorkspace(
+                    reusableExistingExecutionWorkspace.mode,
+                  )
+                : null,
+          },
+        });
+      if (suppressedProjectExecutionWorkspacePolicyWarning) {
+        logger.warn(
+          {
+            event: "project_execution_workspace_policy_suppressed",
+            companyId: agent.companyId,
+            agentId: agent.id,
+            runId: run.id,
+            issueId,
+            projectId: (workspaceProjectContext ?? taskProjectContext)?.id ?? null,
+            projectDefaultMode:
+              parsedProjectExecutionWorkspacePolicy?.defaultMode ?? null,
+            projectWorkspaceStrategyType:
+              parsedProjectExecutionWorkspacePolicy?.workspaceStrategy?.type ??
+              null,
+            requestedExecutionWorkspaceMode,
+            issueExecutionWorkspaceMode:
+              parsedIssueExecutionWorkspaceSettings?.mode ?? null,
+            resolvedWorkspaceSource: resolvedWorkspace.source,
+            resolvedWorkspaceBaseCwdFallback:
+              resolvedWorkspace.baseCwdFallback,
+            restoredExecutionWorkspaceId:
+              reusedExecutionWorkspace
+                ? (reusableExistingExecutionWorkspace?.id ?? null)
+                : null,
+            restoredExecutionWorkspaceMode:
+              reusedExecutionWorkspace
+                ? (reusableExistingExecutionWorkspace?.mode ?? null)
+                : null,
+          },
+          "Project execution workspace policy is configured but not applied; isolated workspaces are disabled for this instance",
+        );
+      }
       const runtimeWorkspaceWarnings = [
+        ...(suppressedProjectExecutionWorkspacePolicyWarning
+          ? [suppressedProjectExecutionWorkspacePolicyWarning]
+          : []),
         ...resolvedWorkspace.warnings,
         ...executionWorkspace.warnings,
         ...(runtimeSessionResolution.warning

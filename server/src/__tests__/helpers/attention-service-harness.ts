@@ -101,6 +101,7 @@ export function createAttentionServiceHarness() {
     status: string;
     priority?: string;
     parentId?: string | null;
+    groupedChild?: boolean;
     assigneeAgentId?: string | null;
     assigneeUserId?: string | null;
     originKind?: string;
@@ -129,6 +130,7 @@ export function createAttentionServiceHarness() {
       priority: input.priority ?? "medium",
       reviewPolicy: input.reviewPolicy ?? null,
       parentId: input.parentId ?? null,
+      groupedChild: input.groupedChild ?? false,
       projectId: input.projectId ?? null,
       projectWorkspaceId: input.projectWorkspaceId ?? null,
       assigneeAgentId: input.assigneeAgentId ?? null,

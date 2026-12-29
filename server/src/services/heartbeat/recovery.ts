@@ -115,7 +115,7 @@ import { logActivity, persistActivity } from "../activity-log.js";
 import { proveRunProcessGone } from "../run-process-owner.js";
 import { LEGACY_HOST_FALLBACK_EVENT } from "../native-runtime/native-restart-recovery.js";
 import { releaseRuntimeServicesForRun } from "../workspace-runtime.js";
-import { isProcessGroupAlive } from "../local-service-supervisor.js";
+import { isProcessGroupAlive, isProcessPidAlive } from "../local-service-supervisor.js";
 import {
   findMissingHotRestartSnapshotRunIds,
   readHotRestartIntent,
@@ -2840,7 +2840,7 @@ export function createHeartbeatRecovery(db: Db, dependencies: HeartbeatRecoveryD
       }
 
       const processPidAlive = nativeRun
-        ? checksPersistedChildLiveness && !!run.processPid && isProcessAlive(run.processPid)
+        ? checksPersistedChildLiveness && !!run.processPid && isProcessPidAlive(run.processPid)
         : !!legacyProcessProof && legacyProcessProof.verdict !== "gone";
       const processGroupAlive =
         nativeRun &&

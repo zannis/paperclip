@@ -2,6 +2,7 @@ import { nonIdleSlackIssueCondition } from "./slack-conversation-state.js";
 import { and, eq, inArray, isNull, isNotNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { issueLabels, issues, labels } from "@paperclipai/db";
 import {
+  INTERNAL_OPERATION_ORIGIN_KIND,
   ISSUE_SCOPES,
   isReservedKvLabelKey,
   isValidKvLabelKey,
@@ -227,4 +228,18 @@ export function attentionIssueCondition(includeConversations = false): SQL {
   return includeConversations
     ? or(executionIssueCondition(), and(visibleIssueCondition(), isNotNull(issues.conversationAgentId)))!
     : executionIssueCondition();
+}
+
+/** Excludes internal operation issues; for human-facing discovery surfaces. */
+export function surfaceOnlyIssueCondition(): SQL {
+  return ne(issues.originKind, INTERNAL_OPERATION_ORIGIN_KIND);
+}
+
+/** Human-facing discovery only. Execution, recovery, timers, leases, direct-id
+ * reads and comments deliberately continue to use visibleIssueCondition. */
+export function surfaceIssueCondition(): SQL {
+  return and(
+    executionIssueCondition(),
+    surfaceOnlyIssueCondition(),
+  )!;
 }

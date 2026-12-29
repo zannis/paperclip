@@ -20,6 +20,7 @@ import {
   ISSUE_COMMENT_PRESENTATION_TONES,
   ISSUE_COMMENT_PRESENTATION_DENSITIES,
   ISSUE_HARNESS_KINDS,
+  ISSUE_SURFACE_VISIBILITIES,
   ISSUE_MONITOR_SCHEDULED_BY,
   ISSUE_PRIORITIES,
   ISSUE_RECOVERY_ACTION_KINDS,
@@ -895,6 +896,10 @@ const createIssueBaseSchema = z.object({
   goalId: z.string().guid().optional().nullable(),
   visibility: z.enum(["open", "private"]).optional().default("open"),
   parentId: z.string().guid().optional().nullable(),
+  groupedChild: z
+    .boolean()
+    .describe("Board only, create only: this child's completion and stop never reach its parent")
+    .optional(),
   blockedByIssueIds: z.array(z.string().guid()).optional(),
   unblockDescriptor: z
     .object({
@@ -919,6 +924,7 @@ const createIssueBaseSchema = z.object({
   scope: z.enum(ISSUE_SCOPES).optional(),
   workMode: z.enum(ISSUE_WORK_MODES).optional().default("standard"),
   harnessKind: z.enum(ISSUE_HARNESS_KINDS).optional().nullable(),
+  surfaceVisibility: z.enum(ISSUE_SURFACE_VISIBILITIES).optional(),
   priority: z.enum(ISSUE_PRIORITIES).optional().default("medium"),
   reviewPolicy: z.enum(ISSUE_REVIEW_POLICIES).optional().nullable(),
   assigneeAgentId: z.string().guid().optional().nullable(),
@@ -990,6 +996,10 @@ const createIssueDuplicateGuardSchema = {
     )
     .optional()
     .default(false),
+  idempotencyRetain: z.boolean()
+    .describe("Keep this idempotency key past the retention window; required for keys that must never mint a second issue")
+    .optional()
+    .default(false),
 };
 
 // Narrow intent flag set by the onboarding wizard on the single first task. The
@@ -1059,6 +1069,7 @@ export const createChildIssueSchema = withCreateIssueStatusDefault(
         .max(20)
         .optional(),
       blockParentUntilDone: z.boolean().optional().default(false),
+      groupedChild: z.never().optional(),
     }),
 ).superRefine(requireBlockedStatusForUnblockDescriptor).superRefine(requireTitleOrDescription);
 
@@ -1120,6 +1131,17 @@ const issueCommentAttachmentIdsSchema = z
     message: "Attachment ids must be unique",
   });
 
+export const issueUpdateExpectationSchema = z
+  .object({
+    revision: z.number().int().nonnegative().optional(),
+    status: z.enum(ISSUE_STATUSES).optional(),
+    assigneeAgentId: z.string().trim().min(1).nullable().optional(),
+    descriptionSha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  })
+  .strict();
+
+export type IssueUpdateExpectation = z.infer<typeof issueUpdateExpectationSchema>;
+
 export const updateIssueSchema = objectWithoutDefaults(
   createIssueBaseSchema.omit({
     workspaceSelection: true,
@@ -1159,6 +1181,8 @@ export const updateIssueSchema = objectWithoutDefaults(
     /** Opt-in when transitioning visibility from private to open to also publish manageable private subtasks. */
     cascadePrivateSubtasks: z.boolean().optional(),
     hiddenAt: z.string().datetime().nullable().optional(),
+    expected: issueUpdateExpectationSchema.optional(),
+    groupedChild: z.never().optional(),
   });
 
 export type UpdateIssue = z.infer<typeof updateIssueSchema>;

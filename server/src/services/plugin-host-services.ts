@@ -43,7 +43,7 @@ import { agentService } from "./agents.js";
 import { projectService } from "./projects.js";
 import { executionWorkspaceService } from "./execution-workspaces.js";
 import { instanceSettingsService } from "./instance-settings.js";
-import { notFound } from "../errors.js";
+import { forbidden, notFound } from "../errors.js";
 import { issueService } from "./issues.js";
 import { issueThreadInteractionService } from "./issue-thread-interactions.js";
 import { goalService } from "./goals.js";
@@ -1216,7 +1216,11 @@ export function buildHostServices(
       const children = await db
         .select({ id: issuesTable.id })
         .from(issuesTable)
-        .where(and(eq(issuesTable.companyId, companyId), inArray(issuesTable.parentId, frontier)));
+        .where(and(
+          eq(issuesTable.companyId, companyId),
+          inArray(issuesTable.parentId, frontier),
+          eq(issuesTable.groupedChild, false),
+        ));
       frontier = children.map((child) => child.id).filter((id) => !seen.has(id));
       for (const id of frontier) seen.add(id);
     }
@@ -2102,6 +2106,10 @@ export function buildHostServices(
       async create(params) {
         const companyId = ensureCompanyId(params.companyId);
         await ensurePluginAvailableForCompany(companyId);
+        // Grouped children are board-only; a plugin is never a board actor.
+        if ("groupedChild" in params) {
+          throw forbidden("Plugins cannot set groupedChild");
+        }
         const { actorAgentId, actorUserId, actorRunId, originKind, surfaceVisibility, ...issueInput } = params;
         const normalizedOriginKind = normalizePluginOriginKind(
           surfaceVisibility === "plugin_operation" && !originKind

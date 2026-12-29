@@ -128,6 +128,7 @@ const apiPrefixes: Record<string, string> = {
   "voice-sessions.ts": "/api",
   "tool-gateway.ts": "/api",
   "tool-timings.ts": "/api",
+  "typesafe.ts": "/api",
   "user-profiles.ts": "/api",
   "workspace-preferences.ts": "/api",
   "workload-identity.ts": "/api",

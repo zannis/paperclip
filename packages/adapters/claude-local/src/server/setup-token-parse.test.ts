@@ -1,3 +1,4 @@
+import { REDRAW_PROMPT_FRAME, REDRAW_SUCCESS_FRAME, REDRAW_TOKEN } from "./setup-token-redraw.fixture.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -76,11 +77,12 @@ function osc8Hyperlink(url: string, display: string): string {
 
 // Joins `words` with a Cursor Horizontal Absolute (CHA) sequence. The live
 // Claude login UI lays out each word at an absolute column with a CHA sequence
-// instead of a literal space, so this reproduces one Ink-rendered line. The
-// column number does not matter to the parser, so this uses a fixed number. The
-// parser must render each CHA sequence as a space to read the line.
+// instead of a literal space, so this reproduces one Ink-rendered line.
 function chaSpaced(words: string[]): string {
-  return words.join("\x1b[9G");
+  return words.reduce(({ text, column }, word) => ({
+    text: column === 1 ? word : `${text}\x1b[${column}G${word}`,
+    column: column + word.length + 1,
+  }), { text: "", column: 1 }).text;
 }
 
 // Wraps a string into physical lines of at most `width` characters, joined with
@@ -594,11 +596,13 @@ const TOKEN_FRAGMENT_A = `${SETUP_TOKEN_PREFIX}AAAABBBBCCCCDDDDEEEE1111`;
 const TOKEN_FRAGMENT_B = "2222FFFFGGGG_HHHH-IIII";
 const FULL_TOKEN = `${TOKEN_FRAGMENT_A}${TOKEN_FRAGMENT_B}`;
 
+// How a redraw moves to the next line.
+const CURSOR_DOWN = "\r\x1b[1B";
+
 // Builds the success screen around a token body, joined with `delimiter`. The
 // body holds the token fragment lines, already split the way the terminal wraps
-// them. The real terminal redraw joins the anchor lines and the token with a
-// bare carriage return, or a CRLF pair, instead of a line feed, so the tests
-// vary the delimiter to prove the parser reads each real record shape.
+// them. The tests vary the delimiter to prove the parser reads each real
+// record shape.
 function successScreenJoined(body: string[], delimiter: string): string {
   return [
     "✓ Long-lived authentication token created successfully!",
@@ -619,6 +623,23 @@ function successScreen(body: string[]): string {
 }
 
 describe("parseSetupTokenCredential", () => {
+  it("reads the token from a success frame that redraws only the changed cells", () => {
+    expect(parseSetupTokenCredential(REDRAW_PROMPT_FRAME + REDRAW_SUCCESS_FRAME)).toBe(REDRAW_TOKEN);
+  });
+
+  it("never returns a partial token while the success frame is still arriving", () => {
+    const text = REDRAW_PROMPT_FRAME + REDRAW_SUCCESS_FRAME;
+    for (let end = REDRAW_PROMPT_FRAME.length; end <= text.length; end += 1) {
+      expect([null, REDRAW_TOKEN]).toContain(parseSetupTokenCredential(text.slice(0, end)));
+    }
+  });
+
+  it("restores a token character that the redraw skipped because the cell already held it", () => {
+    const text = `x\r\n${"A".repeat(60)}\r\nx\x1b[2A\r${SETUP_TOKEN_BEFORE_ANCHOR}\r\n`
+      + `${SETUP_TOKEN_PREFIX}\x1b[19GBBBBBBBBBBBBBBBB\x1b[K\r\n${SETUP_TOKEN_AFTER_ANCHOR}`;
+    expect(parseSetupTokenCredential(text)).toBe(`${SETUP_TOKEN_PREFIX}AAAAABBBBBBBBBBBBBBBB`);
+  });
+
   it("returns the de-wrapped token from the exact success record once", () => {
     const text = successScreen([TOKEN_FRAGMENT_A, TOKEN_FRAGMENT_B]);
     expect(parseSetupTokenCredential(text)).toBe(FULL_TOKEN);
@@ -629,12 +650,8 @@ describe("parseSetupTokenCredential", () => {
     expect(parseSetupTokenCredential(text)).toBe(FULL_TOKEN);
   });
 
-  it("returns the token from a bare carriage-return success record", () => {
-    // The real terminal redraw joins the before-anchor line, the token, and the
-    // after-anchor line with a bare carriage return. The parser canonicalizes
-    // each bare carriage return to a line feed before the split, so each anchor
-    // line and the token land on their own lines and the token binds.
-    const text = successScreenJoined([FULL_TOKEN], "\r");
+  it("returns the token from a cursor-down success record", () => {
+    const text = successScreenJoined([FULL_TOKEN], CURSOR_DOWN);
     expect(parseSetupTokenCredential(text)).toBe(FULL_TOKEN);
   });
 
@@ -646,38 +663,35 @@ describe("parseSetupTokenCredential", () => {
     expect(parseSetupTokenCredential(text)).toBe(FULL_TOKEN);
   });
 
-  it("returns the de-wrapped token from a bare carriage-return wrapped record", () => {
-    // The terminal wraps the token across two physical lines and joins every
-    // line with a bare carriage return. The parser canonicalizes the delimiter,
-    // then joins the two fragment lines into the full token.
-    const text = successScreenJoined([TOKEN_FRAGMENT_A, TOKEN_FRAGMENT_B], "\r");
+  it("returns the de-wrapped token from a cursor-down wrapped record", () => {
+    const text = successScreenJoined([TOKEN_FRAGMENT_A, TOKEN_FRAGMENT_B], CURSOR_DOWN);
     expect(parseSetupTokenCredential(text)).toBe(FULL_TOKEN);
   });
 
-  it("returns null for duplicate anchors in a bare carriage-return record", () => {
+  it("returns null for duplicate anchors in a cursor-down record", () => {
     // Canonicalization keeps the duplicate-anchor guard closed. Two success
-    // blocks joined by a bare carriage return still fail closed.
-    const one = successScreenJoined([FULL_TOKEN], "\r");
-    const text = `${one}\r${one}`;
+    // blocks joined by a cursor-down sequence still fail closed.
+    const one = successScreenJoined([FULL_TOKEN], CURSOR_DOWN);
+    const text = `${one}${CURSOR_DOWN}${one}`;
     expect(parseSetupTokenCredential(text)).toBeNull();
   });
 
-  it("returns null for junk between the anchors in a bare carriage-return record", () => {
+  it("returns null for junk between the anchors in a cursor-down record", () => {
     // A stray prose line between the anchors fails the fragment test, so the
     // parser fails closed after canonicalization.
-    const text = successScreenJoined([TOKEN_FRAGMENT_A, "a stray note", TOKEN_FRAGMENT_B], "\r");
+    const text = successScreenJoined([TOKEN_FRAGMENT_A, "a stray note", TOKEN_FRAGMENT_B], CURSOR_DOWN);
     expect(parseSetupTokenCredential(text)).toBeNull();
   });
 
-  it("returns null for a wrong token prefix in a bare carriage-return record", () => {
-    const text = successScreenJoined(["sk-ant-api03-AAAABBBBCCCCDDDDEEEE1111"], "\r");
+  it("returns null for a wrong token prefix in a cursor-down record", () => {
+    const text = successScreenJoined(["sk-ant-api03-AAAABBBBCCCCDDDDEEEE1111"], CURSOR_DOWN);
     expect(parseSetupTokenCredential(text)).toBeNull();
   });
 
-  it("returns null for extra token text in a bare carriage-return record", () => {
+  it("returns null for extra token text in a cursor-down record", () => {
     // The token line holds the token and extra prose. The parser reads only a
     // token fragment on each line, so canonicalization does not open a gap.
-    const text = successScreenJoined([`${FULL_TOKEN} keep this secret`], "\r");
+    const text = successScreenJoined([`${FULL_TOKEN} keep this secret`], CURSOR_DOWN);
     expect(parseSetupTokenCredential(text)).toBeNull();
   });
 

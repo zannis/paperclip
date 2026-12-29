@@ -9,6 +9,7 @@ import type { ActorInfo } from "../types.js";
 import { createOAuthDiscovery } from "../oauth/discovery.js";
 import { oauthConfig } from "../oauth/metadata.js";
 import { projectedConnectionHeaders } from "../connection-methods.js";
+import { buildRemoteHeaders } from "../../tool-connection-headers.js";
 import { nativeProviderCatalogFor } from "../../native-provider-catalogs.js";
 import { restConnectorFor } from "../../connectors/rest-registry.js";
 import { googleWorkspaceCatalogToolTitle, listGoogleWorkspaceRest, probeGoogleWorkspaceRest } from "../../google-workspace-rest-dispatch.js";
@@ -54,6 +55,7 @@ import {
 import { logger } from "../../../middleware/logger.js";
 import { saveMcpNegotiation } from "../mcp-protocol-config.js";
 import { secretService } from "../../secrets.js";
+import { isTypesafeConnection, typesafeApi } from "../../typesafe-api.js";
 import { agentmailApi } from "../../agentmail-api.js";
 import { createRailwayClient, discoverRailwayWorkspace, isRailwayConnection, normalizeRailwayToolName, RAILWAY_TOOLS, RAILWAY_TOOL_PREFIX, RailwayError } from "../../railway.js";
 import { isPaperclipCloudConnectorStrategy } from "../../oauth-broker-types.js";
@@ -88,6 +90,8 @@ export function isAgentMailConnection(connection: typeof toolConnections.$inferS
   return connection.transport === "rest_api" && connection.config.provider === "agentmail";
 }
 
+export const TYPESAFE_HEALTH_MESSAGE = "TypeSafe API key is connected.";
+
 type DiscoveryDependencies = {
   now: () => Date;
   audit: ToolAccessAudit;
@@ -100,6 +104,8 @@ type DiscoveryDependencies = {
   resolveOAuthGrantSecret: OAuthCredentialStore["resolveOAuthGrantSecret"];
   discoverOAuthEndpoints: ReturnType<typeof createOAuthDiscovery>["discoverOAuthEndpoints"];
   localTools(connection: typeof toolConnections.$inferSelect): Promise<McpToolDescriptor[]>;
+  /** Test seam for TypeSafe without live vendor traffic. */
+  typesafeFetch?: typeof fetch;
 };
 
 /** Fresh `tools/list` results, honoring the server's `ttlMs` and `cacheScope`. */
@@ -116,7 +122,7 @@ export function forgetRemoteToolListCache(connectionId: string) {
 const MAX_SKILL_LIST_PAGES = 50;
 const MAX_LISTED_SKILLS = 5_000;
 
-export function createToolCatalogDiscovery(db: Db, { now, audit, secrets, credentials, vercel, vercelConnect, setupPolicy, requestRemoteHttpEndpoint, resolveOAuthGrantSecret, discoverOAuthEndpoints, localTools }: DiscoveryDependencies) {
+export function createToolCatalogDiscovery(db: Db, { now, audit, secrets, credentials, vercel, vercelConnect, setupPolicy, requestRemoteHttpEndpoint, resolveOAuthGrantSecret, discoverOAuthEndpoints, localTools, typesafeFetch }: DiscoveryDependencies) {
   const { vaultGrantForConnection, resolveCredentialHeaders, resolvedRemoteEndpoint } = credentials;
   const { resolveVercelCredentialHeaders, vercelGrantForConnection } = vercel;
   const { assertConnectorConnectionSetupEnabled } = setupPolicy;
@@ -159,10 +165,16 @@ export function createToolCatalogDiscovery(db: Db, { now, audit, secrets, creden
   ): Promise<McpToolDescriptor[]> {
     assertSupportedConnection(connection);
     await assertConnectorConnectionSetupEnabled(connection);
-    let headers = credentialHeaders ?? {
-      ...projectedConnectionHeaders(connection),
-      ...(await resolveCredentialHeaders(connection, actor)),
-    };
+    const projectedHeaders = projectedConnectionHeaders(connection);
+    const headersFor = (resolvedCredentials: Record<string, string>) =>
+      buildRemoteHeaders({
+        connection,
+        projectedHeaders,
+        credentialHeaders: resolvedCredentials,
+      }).headers;
+    let headers = headersFor(
+      credentialHeaders ?? (await resolveCredentialHeaders(connection, actor)),
+    );
     if (isGoogleWorkspaceUnifiedSlug(connection.config.sourceTemplateKey) && !workspaceEndpoint) {
       const grant = await vaultGrantForConnection(connection, actor);
       const scopes = googleWorkspaceGrantedScopes(grant);
@@ -358,10 +370,9 @@ export function createToolCatalogDiscovery(db: Db, { now, audit, secrets, creden
     }
     if (response.status === 401 && (isAwsMcpConnection(connection) || isGitHubAppConnection(connection))) {
       // A refused minted token: mint a fresh one and list again (listing has no side effects).
-      headers = {
-        ...projectedConnectionHeaders(connection),
-        ...(await resolveCredentialHeaders(connection, actor, { forceRefresh: true })),
-      };
+      headers = headersFor(
+        await resolveCredentialHeaders(connection, actor, { forceRefresh: true }),
+      );
       response = await relistAfterCredentialRefresh();
     }
     if (
@@ -378,12 +389,11 @@ export function createToolCatalogDiscovery(db: Db, { now, audit, secrets, creden
         resources: vercelConnectResourcesFor(connection),
       });
       vercelConnect?.evict(request);
-      headers = {
-        ...projectedConnectionHeaders(connection),
-        ...(await resolveVercelCredentialHeaders(connection, grant, {
+      headers = headersFor(
+        await resolveVercelCredentialHeaders(connection, grant, {
           forceRefresh: true,
-        })),
-      };
+        }),
+      );
       response = await relistAfterCredentialRefresh();
     }
     if (
@@ -394,12 +404,11 @@ export function createToolCatalogDiscovery(db: Db, { now, audit, secrets, creden
       // answer, not succeed by falling back to the stored ones.
       !(credentialHeaders && usesClientCredentials(connection))
     ) {
-      headers = {
-        ...projectedConnectionHeaders(connection),
-        ...(await resolveCredentialHeaders(connection, actor, {
+      headers = headersFor(
+        await resolveCredentialHeaders(connection, actor, {
           forceRefresh: true,
-        })),
-      };
+        }),
+      );
       response = await relistAfterCredentialRefresh();
       if (
         response.status === 401 &&
@@ -566,7 +575,7 @@ export function createToolCatalogDiscovery(db: Db, { now, audit, secrets, creden
     let apiMessage = "Direct Railway service, log, and deployment tools are available.";
     try {
       const railwayOptions = {
-        authorization: headers.Authorization ?? "",
+        authorization: headers.authorization ?? "",
         request: (url: string, init: RequestInit) => requestRemoteHttpEndpoint(new URL(url), init),
         signal: AbortSignal.timeout(15_000),
       };
@@ -663,6 +672,34 @@ export function createToolCatalogDiscovery(db: Db, { now, audit, secrets, creden
     return { kind: "api_key" as const, value };
   }
 
+  async function validateTypesafeConnection(
+    connection: typeof toolConnections.$inferSelect,
+  ) {
+    const configPath = "credentials.apiKey";
+    const ref = connection.credentialSecretRefs.find(
+      (candidate) => candidate.configPath === configPath,
+    );
+    if (!ref) {
+      throw unprocessable("Reconnect TypeSafe to restore its API key", {
+        code: "missing_secret",
+      });
+    }
+    const key = await secrets.resolveSecretValue(
+      connection.companyId,
+      ref.secretId,
+      ref.versionSelector ?? "latest",
+      {
+        consumerType: "tool_connection",
+        consumerId: connection.id,
+        configPath,
+        actorType: "system",
+        actorId: null,
+      },
+    );
+    // The list holds aliases only, so it proves the key, not the configured model.
+    await typesafeApi(key, typesafeFetch).listModels();
+  }
+
   async function discoverTools(
     connection: typeof toolConnections.$inferSelect,
     credentialHeaders?: Record<string, string>,
@@ -692,6 +729,10 @@ export function createToolCatalogDiscovery(db: Db, { now, audit, secrets, creden
     }
     if (isAgentMailConnection(connection)) {
       await validateAgentMailConnection(connection);
+      return [];
+    }
+    if (isTypesafeConnection(connection)) {
+      await validateTypesafeConnection(connection);
       return [];
     }
     if (connection.transport === "plugin") {
@@ -732,7 +773,11 @@ export function createToolCatalogDiscovery(db: Db, { now, audit, secrets, creden
     const protocolVersion = knownMcpProtocolVersion(eraKey);
     // The extension is defined for stateless MCP (2026-07-28 and later).
     if (!isModernMcpProtocolVersion(protocolVersion)) return null;
-    const headers = { ...projectedConnectionHeaders(connection), ...(await resolveCredentialHeaders(connection, actor)) };
+    const { headers } = buildRemoteHeaders({
+      connection,
+      projectedHeaders: projectedConnectionHeaders(connection),
+      credentialHeaders: await resolveCredentialHeaders(connection, actor),
+    });
     const requestHeaders = { ...headers, "MCP-Protocol-Version": protocolVersion };
     const request = async (method: string, params: Record<string, unknown>, id: string, maxBytes?: number) => {
       const response = await withMcpConnectionFailure(() => requestRemoteHttpEndpoint(new URL(endpoint), mcpHttpRequestInit(requestHeaders, { id, method, params })));
@@ -777,6 +822,6 @@ export function createToolCatalogDiscovery(db: Db, { now, audit, secrets, creden
     if (cacheHint) remoteSkillListCache.set(cacheHint.scope === "public" ? publicKey : privateKey, structuredClone(entries), cacheHint.ttlMs);
     return { entries, fresh: true };
   }
-  return { remoteTools, validateCogneeConnection, validateAgentMailConnection, discoverTools, discoverSkills };
+  return { remoteTools, validateCogneeConnection, validateAgentMailConnection, validateTypesafeConnection, discoverTools, discoverSkills };
 }
 export type ToolCatalogDiscovery = ReturnType<typeof createToolCatalogDiscovery>;

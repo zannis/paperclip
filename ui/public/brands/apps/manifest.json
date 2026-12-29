@@ -2060,6 +2060,12 @@
       "localAsset": "/brands/apps/typefully.png"
     },
     {
+      "slug": "typesafe",
+      "provider": "TypeSafe",
+      "catalogVisible": true,
+      "localAsset": "/brands/apps/typesafe.png"
+    },
+    {
       "slug": "unikraft",
       "provider": "Unikraft",
       "catalogVisible": true,

@@ -421,6 +421,7 @@ export const RESPONSIBILITY_STATUS_UPDATE_ORIGIN_KIND = "responsibility_status_u
 export const RESPONSIBILITY_DASHBOARD_ORIGIN_KIND = "responsibility_dashboard";
 export const ONBOARDING_CHAT_ORIGIN_KIND = "onboarding_chat";
 export const ONBOARDING_WELCOME_CHOICE_KEY_PREFIX = "onboarding-welcome-choice:";
+export const INTERNAL_OPERATION_ORIGIN_KIND = "internal_operation";
 
 export const ISSUE_ORIGIN_KINDS = [
   "manual",
@@ -439,13 +440,18 @@ export const ISSUE_ORIGIN_KINDS = [
   AUTOMATION_CONVERSATION_ORIGIN_KIND,
   RESPONSIBILITY_STATUS_UPDATE_ORIGIN_KIND,
   RESPONSIBILITY_DASHBOARD_ORIGIN_KIND,
+  INTERNAL_OPERATION_ORIGIN_KIND,
 ] as const;
 export type BuiltInIssueOriginKind = (typeof ISSUE_ORIGIN_KINDS)[number];
 export type PluginIssueOriginKind = `plugin:${string}`;
 export type IssueOriginKind = BuiltInIssueOriginKind | PluginIssueOriginKind;
 export const ISSUE_WATCHDOG_DISCOVERY_KINDS = ["product_bug", "platform_bug"] as const;
 export type IssueWatchdogDiscoveryKind = (typeof ISSUE_WATCHDOG_DISCOVERY_KINDS)[number];
-export const ISSUE_SURFACE_VISIBILITIES = ["default", "plugin_operation"] as const;
+export const ISSUE_SURFACE_VISIBILITIES = [
+  "default",
+  "plugin_operation",
+  "internal_operation",
+] as const;
 export type IssueSurfaceVisibility = (typeof ISSUE_SURFACE_VISIBILITIES)[number];
 
 export const ISSUE_RECOVERY_ACTION_KINDS = [

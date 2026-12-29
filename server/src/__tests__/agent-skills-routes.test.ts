@@ -152,6 +152,12 @@ vi.mock("../services/native-runtime/runtime-context.js", async (importOriginal) 
   };
 });
 
+// This suite's db is a select-only stub; no agent here has a TypeSafe connection.
+vi.mock("../services/connectors/typesafe.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../services/connectors/typesafe.js")>()),
+  assignedTypesafeConnections: vi.fn(async () => []),
+}));
+
 vi.mock("../adapters/index.js", () => ({
   findServerAdapter: vi.fn(() => mockAdapter),
   findActiveServerAdapter: vi.fn((adapterType: string) => adapterType === "paperclip_runner"
@@ -331,10 +337,10 @@ describe("agent skill routes", () => {
     vi.doUnmock("../routes/authz.js");
     vi.doUnmock("../middleware/index.js");
     registerModuleMocks();
-    [{ agentRoutes }, { errorHandler }] = await Promise.all([
-      vi.importActual<typeof import("../routes/agents.js")>("../routes/agents.js"),
-      vi.importActual<typeof import("../middleware/index.js")>("../middleware/index.js"),
-    ]);
+    [{ agentRoutes }, { errorHandler }] = [
+      await vi.importActual<typeof import("../routes/agents.js")>("../routes/agents.js"),
+      await vi.importActual<typeof import("../middleware/index.js")>("../middleware/index.js"),
+    ];
   });
 
   beforeEach(() => {

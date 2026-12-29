@@ -4068,6 +4068,27 @@
       "when": 1798093903000,
       "tag": "0582_quarantined_artifacts_issues_to_private",
       "breakpoints": true
+    },
+    {
+      "idx": 583,
+      "version": "7",
+      "when": 1798093903001,
+      "tag": "0583_issue_revision",
+      "breakpoints": true
+    },
+    {
+      "idx": 584,
+      "version": "7",
+      "when": 1798093903002,
+      "tag": "0584_issue_idempotency_key_registry",
+      "breakpoints": true
+    },
+    {
+      "idx": 585,
+      "version": "7",
+      "when": 1798093903003,
+      "tag": "0585_issue_grouped_child",
+      "breakpoints": true
     }
   ]
 }

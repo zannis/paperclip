@@ -19,6 +19,11 @@ vi.mock("./voice/speko-agent-tools.js", () => ({ spekoAssignedResources: resolve
 vi.mock("./connectors/slack.js", () => ({ slackAssignedResource: resolvers.slack, executeGovernedSlackTool: vi.fn() }));
 vi.mock("./connectors/microsoft-teams.js", () => ({ microsoftTeamsAssignedResource: resolvers.teams, executeGovernedMicrosoftTeamsTool: vi.fn() }));
 vi.mock("./email-channels.js", () => ({ emailChannelService: () => ({ assignedInboxes: resolvers.inboxes }) }));
+// This suite's db is a stub; no agent here has a TypeSafe connection.
+vi.mock("./connectors/typesafe.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./connectors/typesafe.js")>()),
+  assignedTypesafeConnections: vi.fn(async () => []),
+}));
 vi.mock("./native-runtime/runtime-context.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./native-runtime/runtime-context.js")>();
   return {

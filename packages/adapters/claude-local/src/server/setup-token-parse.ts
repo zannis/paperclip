@@ -230,9 +230,76 @@ function stripTerminalControls(text: string): string {
     .replace(ANSI_CSI_RE, "");
 }
 
+const TERMINAL_OP_RE =
+  // eslint-disable-next-line no-control-regex
+  /\x1b\[([0-?]*)[ -/]*([@-~])|\x1b\][^\x1b\x07]*(?:\x1b\\|\x07)|\x1b[()][\s\S]|\x1b([\s\S])|([\s\S])/gu;
+// eslint-disable-next-line no-control-regex
+const INCOMPLETE_SEQUENCE_RE = /\x1b(?:\[[0-?]*[ -/]*|\][^\x1b\x07]*\x1b?|[()])?$/;
+// Bounds the grid, so a hostile cursor move cannot allocate without limit.
+const MAX_SCREEN_CELL = 1024;
+
+/**
+ * Renders terminal output to the lines a person would see. The Claude CLI
+ * redraws only the cells that changed, so a redrawn line is not contiguous in
+ * the output. The grid never scrolls: the login UI moves the cursor with
+ * relative sequences, which stay correct on a taller screen.
+ */
+function renderScreen(text: string): string[] {
+  const rows: string[][] = [];
+  let row = 0;
+  let col = 0;
+  let saved = { row: 0, col: 0 };
+  const clamp = (value: number) => Math.min(Math.max(value, 0), MAX_SCREEN_CELL);
+  const line = () => (rows[row] ??= []);
+  for (const [, params = "", final, escaped, char] of text.replace(INCOMPLETE_SEQUENCE_RE, "").matchAll(TERMINAL_OP_RE)) {
+    if (char !== undefined) {
+      if (char === "\n") {
+        row = clamp(row + 1);
+        col = 0;
+      } else if (char === "\r") {
+        col = 0;
+      } else if (char === "\b") {
+        col = clamp(col - 1);
+      } else if (char >= " " && char !== "\x7f") {
+        line()[col] = char;
+        col = clamp(col + 1);
+      }
+      continue;
+    }
+    if (escaped === "7") saved = { row, col };
+    if (escaped === "8") ({ row, col } = saved);
+    if (final === undefined || !/^[0-9;]*$/.test(params)) continue;
+    const [first = 0, second = 0] = params.split(";").map(Number);
+    const count = Math.max(first, 1);
+    switch (final) {
+      case "A": row = clamp(row - count); break;
+      case "B": row = clamp(row + count); break;
+      case "C": col = clamp(col + count); break;
+      case "D": col = clamp(col - count); break;
+      case "E": row = clamp(row + count); col = 0; break;
+      case "F": row = clamp(row - count); col = 0; break;
+      case "G": col = clamp(count - 1); break;
+      case "H":
+      case "f": row = clamp(count - 1); col = clamp(second - 1); break;
+      case "X": line().fill(" ", col, col + count); break;
+      case "K":
+      case "J":
+        if (first === 0) line().splice(col);
+        else if (first === 1) line().fill(" ", 0, col + 1);
+        else rows[row] = [];
+        if (final === "J") {
+          if (first !== 1) rows.splice(row + 1);
+          if (first !== 0) for (let above = 0; above < row; above += 1) rows[above] = [];
+        }
+        break;
+    }
+  }
+  return Array.from(rows, (cells) => Array.from(cells ?? [], (cell) => cell ?? " ").join(""));
+}
+
 /** The CLI waits for another Enter after rejecting a code instead of exiting. */
 export function hasSetupTokenOAuthError(text: string): boolean {
-  return /OAuth\s+error\s*:/.test(stripTerminalControls(text));
+  return renderScreen(text).some((line) => /OAuth\s+error\s*:/.test(line));
 }
 
 export function hasSetupTokenPromptLine(text: string): boolean {
@@ -524,8 +591,9 @@ function singleAnchorIndex(lines: string[], anchor: string | RegExp): number | n
 
 /**
  * Parses the Claude `setup-token` success screen and returns the minted OAuth
- * token, or null. The parser removes the terminal control sequences first, then
- * binds the token to the exact success record. It requires the before-anchor
+ * token, or null. The parser renders the terminal output first, so `text` must
+ * start at the prompt screen that the success screen redraws. It then binds the
+ * token to the exact success record. It requires the before-anchor
  * line {@link SETUP_TOKEN_BEFORE_ANCHOR} and the after-anchor line
  * {@link SETUP_TOKEN_AFTER_ANCHOR}, in that order, exactly one time each. It
  * reads only the lines between the two anchors. It de-wraps the token: it joins
@@ -543,16 +611,7 @@ function singleAnchorIndex(lines: string[], anchor: string | RegExp): number | n
  */
 export function parseSetupTokenCredential(text: string): string | null {
   if (typeof text !== "string" || text.length === 0) return null;
-  const clean = stripTerminalControls(text);
-  // Canonicalize the record delimiter. The real terminal redraw joins the
-  // before-anchor line, the token, and the after-anchor line with a bare
-  // carriage return, or a CRLF pair, instead of a line feed. Map each CRLF and
-  // each bare carriage return to one line feed, so each anchor line and each
-  // token fragment lands on its own line. This step changes the record
-  // delimiter only. It cannot add a token byte, and the interval validation
-  // below still rejects partial, extra, or prose data.
-  const normalized = clean.replace(/\r\n|\r/g, "\n");
-  const lines = normalized.split("\n");
+  const lines = renderScreen(text);
 
   const beforeIndex = singleAnchorIndex(lines, SETUP_TOKEN_BEFORE_ANCHOR_RE);
   const afterIndex = singleAnchorIndex(lines, SETUP_TOKEN_AFTER_ANCHOR);

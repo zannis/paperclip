@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - "master"
+      # Fork patch queue (zannis/paperclip): publishes ghcr.io/zannis/paperclip:sha-<short>.
+      - "patches/onlybots"
     tags:
       - "v*"
       - "nightly/v*"
@@ -266,8 +268,9 @@ jobs:
   # Each platform builds on its own architecture and pushes by digest;
   # `merge-and-push` assembles the multi-platform manifest list.
   build-and-push:
+    # patches/onlybots publishes only from the fork that owns it.
     needs: [admit, reuse_canary_image, runner_image, macos_runner_runtime]
-    if: ${{ !cancelled() && (needs.admit.result == 'success' || needs.admit.result == 'skipped') && needs.macos_runner_runtime.result == 'success' && (needs.reuse_canary_image.result == 'skipped' || (needs.reuse_canary_image.result == 'success' && needs.reuse_canary_image.outputs.reused == 'false')) }}
+    if: ${{ !cancelled() && (needs.admit.result == 'success' || needs.admit.result == 'skipped') && needs.macos_runner_runtime.result == 'success' && (needs.reuse_canary_image.result == 'skipped' || (needs.reuse_canary_image.result == 'success' && needs.reuse_canary_image.outputs.reused == 'false')) && (github.ref != 'refs/heads/patches/onlybots' || github.repository == 'zannis/paperclip') }}
     strategy:
       # Independent legs: one architecture failing should still publish
       # nothing, but it must not also hide the other's logs behind a
@@ -396,7 +399,7 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Download the native macOS SSH runtime
-        if: steps.promote.outputs.digest == ''
+        if: steps.promote.outputs.digest == '' && (github.repository == 'paperclipai/paperclip' || needs.macos_runner_runtime.outputs.run_id != '')
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: ${{ needs.macos_runner_runtime.outputs.artifact_name }}

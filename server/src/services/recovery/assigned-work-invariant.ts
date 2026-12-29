@@ -107,6 +107,10 @@ const PROVIDER_LIMIT_CAUSES = new Set(["provider_quota", "native_provider_usage_
 /** How long a just-finished run may still be settling (retry scheduling,
  * claim release) before its task is judged. A re-check follows at the end. */
 export const SETTLING_GRACE_MS = 90_000;
+/** How long a new block may lack the activity entry that says who set it. The
+ * status commits first, so the parking run itself would look like a live run
+ * behind an undeclared block. */
+export const BLOCK_RECORD_GRACE_MS = 5_000;
 /** Upper bound on how long another server's lease can keep a finished run settling. */
 export const SETTLING_MAX_MS = 5 * 60_000;
 export const SYSTEM_RECOVERY_WORKING_BOUND_MS = 17 * 60_000;
@@ -240,6 +244,8 @@ export function evaluateAssignedWork(facts: AssignedWorkFacts, now: Date = new D
     && run.owner !== "gone" && run.owner !== "stalled" && !(stalledQueued && run.queuedStall));
   if (live) {
     if (issue.status === "blocked" && !waitingReason(facts, now)) {
+      const recordedBy = (issue.blockedTransitionAt?.getTime() ?? 0) + BLOCK_RECORD_GRACE_MS;
+      if (recordedBy > now.getTime()) return { kind: "settling", recheckAt: new Date(recordedBy) };
       return { kind: "violation", reason: "blocked_with_live_run", runId: live.id, stale: false };
     }
     return { kind: "ok", clause: "live_run", runId: live.id };

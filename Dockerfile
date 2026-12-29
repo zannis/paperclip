@@ -3,7 +3,7 @@ FROM node:24.24.0-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b
 ARG USER_UID=1000
 ARG USER_GID=1000
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates gosu curl git wget ripgrep python3 tini lsof procps \
+  && apt-get install -y --no-install-recommends ca-certificates curl git wget ripgrep python3 tini lsof procps \
   && rm -rf /var/lib/apt/lists/* \
   && corepack enable
 
@@ -26,8 +26,8 @@ RUN set -eu; \
     printf '%s  tailscale.tgz\n' "$digest" > tailscale.sha256; \
     sha256sum -c tailscale.sha256; \
     tar -xzf tailscale.tgz --strip-components=1; \
-    gosu node /out/tailscale version; \
-    gosu node /out/tailscaled --version
+    setpriv --reuid=node --regid=node --init-groups env HOME=/home/node /out/tailscale version; \
+    setpriv --reuid=node --regid=node --init-groups env HOME=/home/node /out/tailscaled --version
 COPY docker/tailscale.LICENSE /out/LICENSE
 
 # GitHub CLI from its upstream release, pinned by version and checksum.
@@ -47,7 +47,7 @@ RUN set -eu; \
     printf '%s  gh.tgz\n' "$digest" > gh.sha256; \
     sha256sum -c gh.sha256; \
     tar -xzf gh.tgz --strip-components=1; \
-    gosu node /out/bin/gh --version
+    setpriv --reuid=node --regid=node --init-groups env HOME=/home/node /out/bin/gh --version
 
 FROM base AS runner-lockfile
 WORKDIR /runner-lockfile
@@ -400,9 +400,10 @@ FROM base AS runner-provider-pack
 # corresponding stable transport archives (.tar.zst for non-dist/ files) to
 # their own trees so production can copy them as linked layers that stay
 # identical between commits. Normalized mtimes keep those layers' bytes
-# identical when this stage reruns.
+# identical when this stage reruns. Both trees hold the full target path:
+# `COPY --link` stamps any parent directory it creates with the build time.
 RUN --mount=type=bind,from=runner-artifacts,target=/runner-artifacts \
-  mkdir -p /provider-pack /provider-pack-large /provider-pack-archives-stable/provider-pack.archives /provider-pack-transport \
+  mkdir -p /provider-pack /provider-pack-large/opt/paperclip-runner/provider-pack /provider-pack-archives-stable/opt/paperclip-runner/provider-pack.archives /provider-pack-transport \
   && if [ -f /runner-artifacts/provider-pack/provider-pack.json ]; then \
     cp -a /runner-artifacts/provider-pack/. /provider-pack/ \
       && cp -a /runner-artifacts/provider-pack.archives /runner-artifacts/provider-pack.archive.json /provider-pack-transport/; \
@@ -410,15 +411,15 @@ RUN --mount=type=bind,from=runner-artifacts,target=/runner-artifacts \
     echo "Skipping remote provider pack: supply a full PAPERCLIP_BUILD_COMMIT to enable remote OpenCode/ACPX execution"; \
   fi \
   && if [ -f /provider-pack/provider-pack.json ]; then \
-    gosu 65534:65534 node -e 'const fs = require("node:fs"); const path = require("node:path"); const root = "/provider-pack"; const stat = fs.lstatSync(path.join(root, "provider-pack.json")); if (stat.uid !== 0 || stat.gid !== 0) process.exit(1); const manifest = JSON.parse(fs.readFileSync(path.join(root, "provider-pack.json"), "utf8")); for (const artifact of Object.values(manifest.payload.artifacts)) fs.readFileSync(path.join(root, artifact.path)); fs.accessSync(path.join(root, manifest.payload.artifacts.nodeCommand.path), fs.constants.X_OK); if (fs.existsSync("/provider-pack-transport/provider-pack.archive.json")) { const receipt = JSON.parse(fs.readFileSync("/provider-pack-transport/provider-pack.archive.json", "utf8")); if (Array.isArray(receipt.files)) { fs.accessSync("/provider-pack-transport/provider-pack.archives/overlay.tar.zst", fs.constants.R_OK); for (let i = 0; i < receipt.files.length; i++) fs.accessSync(path.join("/provider-pack-transport/provider-pack.archives", `${i}.tar.zst`), fs.constants.R_OK); } }'; \
+    setpriv --reuid=65534 --regid=65534 --clear-groups node -e 'const fs = require("node:fs"); const path = require("node:path"); const root = "/provider-pack"; const stat = fs.lstatSync(path.join(root, "provider-pack.json")); if (stat.uid !== 0 || stat.gid !== 0) process.exit(1); const manifest = JSON.parse(fs.readFileSync(path.join(root, "provider-pack.json"), "utf8")); for (const artifact of Object.values(manifest.payload.artifacts)) fs.readFileSync(path.join(root, artifact.path)); fs.accessSync(path.join(root, manifest.payload.artifacts.nodeCommand.path), fs.constants.X_OK); if (fs.existsSync("/provider-pack-transport/provider-pack.archive.json")) { const receipt = JSON.parse(fs.readFileSync("/provider-pack-transport/provider-pack.archive.json", "utf8")); if (Array.isArray(receipt.files)) { fs.accessSync("/provider-pack-transport/provider-pack.archives/overlay.tar.zst", fs.constants.R_OK); for (let i = 0; i < receipt.files.length; i++) fs.accessSync(path.join("/provider-pack-transport/provider-pack.archives", `${i}.tar.zst`), fs.constants.R_OK); } }'; \
   fi \
   && if [ -f /provider-pack-transport/provider-pack.archive.json ]; then \
     node -e 'for (const [index, file] of require("/provider-pack-transport/provider-pack.archive.json").files.entries()) if (!file.path.startsWith("dist/")) console.log(index)' > /tmp/stable-archives \
-      && while read -r index; do mv "/provider-pack-transport/provider-pack.archives/$index.tar.zst" /provider-pack-archives-stable/provider-pack.archives/; done < /tmp/stable-archives \
+      && while read -r index; do mv "/provider-pack-transport/provider-pack.archives/$index.tar.zst" /provider-pack-archives-stable/opt/paperclip-runner/provider-pack.archives/; done < /tmp/stable-archives \
       && rm /tmp/stable-archives; \
   fi \
   && cd /provider-pack \
-  && find . -type f -size +1048575c -exec sh -c 'mkdir -p "/provider-pack-large/$(dirname "$1")" && mv "$1" "/provider-pack-large/$1"' _ {} \; \
+  && find . -type f -size +1048575c -exec sh -c 'mkdir -p "/provider-pack-large/opt/paperclip-runner/provider-pack/$(dirname "$1")" && mv "$1" "/provider-pack-large/opt/paperclip-runner/provider-pack/$1"' _ {} \; \
   && find /provider-pack-large -exec touch -h -d @0 {} + \
   && find /provider-pack-archives-stable -exec touch -h -d @0 {} + \
   && find /provider-pack /provider-pack-transport -exec touch -h -d @0 {} +
@@ -492,10 +493,43 @@ RUN echo "cli-tools-epoch: ${CLI_TOOLS_CACHE_EPOCH}" \
 
 COPY --from=tailscale-client /out/tailscale /out/tailscaled /usr/local/bin/
 COPY --from=tailscale-client /out/LICENSE /usr/local/share/licenses/tailscale/LICENSE
-RUN gosu node tailscale version && gosu node tailscaled --version
+RUN setpriv --reuid=node --regid=node --init-groups env HOME=/home/node tailscale version && setpriv --reuid=node --regid=node --init-groups env HOME=/home/node tailscaled --version
 COPY --from=gh-client /out/bin/gh /usr/local/bin/gh
 COPY --from=gh-client /out/LICENSE /usr/local/share/licenses/gh/LICENSE
-RUN gosu node gh --version
+RUN setpriv --reuid=node --regid=node --init-groups env HOME=/home/node gh --version
+# rtk (github.com/rtk-ai/rtk): token-compressing CLI proxy for the harness
+# CLIs above. Version-pinned in its own layer so it never rides the weekly
+# epoch bust. The release tarball is verified against the per-arch SHA-256
+# pinned below (no remote installer script runs; bump the hashes together
+# with RTK_VERSION). `init --hook-only` seeds the Claude Code Bash
+# auto-rewrite hook and `init --codex` the Codex AGENTS.md instructions into
+# /paperclip. The seed reaches a deployment only when /paperclip starts as a
+# fresh named volume (Docker copies image content into new volumes); an
+# existing volume — or a settings.json bind mount over it — keeps its own
+# files, so those deployments wire the hook themselves and get just the
+# binary from this layer. Scope: the hook rewrites commands only where this
+# image's binary exists — managed remote/sandbox Claude settings strip hooks
+# (claude-config.ts) and the codex sandbox sync allowlist excludes the rtk
+# files (codex-home.ts), so sandbox runs are untouched — and rtk defers to
+# Claude Code deny rules before rewriting, so permission gates keep matching
+# the original command.
+ARG TARGETARCH
+ARG RTK_VERSION=v0.46.0
+RUN set -eu; \
+  case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
+    amd64) rtk_target=x86_64-unknown-linux-musl; rtk_sha256=79aa5b89c69566bbfeceb66c8a27cfbe52237fc7ee3e683115f43745a3262d21 ;; \
+    arm64) rtk_target=aarch64-unknown-linux-gnu; rtk_sha256=e8c2e1787f46017ea7c5a711b2bc6a7f7cf61c7ad69385b4c1e4daff1135dcd1 ;; \
+    *) echo "unsupported TARGETARCH for rtk: ${TARGETARCH}" >&2; exit 1 ;; \
+  esac; \
+  curl -fsSL -o /tmp/rtk.tar.gz "https://github.com/rtk-ai/rtk/releases/download/${RTK_VERSION}/rtk-${rtk_target}.tar.gz"; \
+  echo "${rtk_sha256}  /tmp/rtk.tar.gz" | sha256sum -c -; \
+  tar -xzf /tmp/rtk.tar.gz -C /usr/local/bin rtk; \
+  rm /tmp/rtk.tar.gz; \
+  chmod 0755 /usr/local/bin/rtk; \
+  mkdir -p /paperclip/.claude; \
+  HOME=/paperclip rtk init -g --hook-only --auto-patch; \
+  HOME=/paperclip rtk init -g --codex; \
+  chown -R node:node /paperclip
 
 COPY scripts/docker-entrypoint.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
@@ -515,8 +549,8 @@ COPY --link --chown=${USER_UID}:${USER_GID} --from=prod-deps /app/node_modules /
 # probe and staging/production deploys) to re-download and re-extract them and
 # forced BuildKit to materialize the 2.18 GB runner-provider-pack stage on
 # every commit.
-COPY --link --chown=0:0 --from=runner-provider-pack /provider-pack-large/ /opt/paperclip-runner/provider-pack/
-COPY --link --chown=0:0 --from=runner-provider-pack /provider-pack-archives-stable/ /opt/paperclip-runner/
+COPY --link --chown=0:0 --from=runner-provider-pack /provider-pack-large/ /
+COPY --link --chown=0:0 --from=runner-provider-pack /provider-pack-archives-stable/ /
 COPY --link --chown=0:0 --from=runner-provider-pack /provider-pack /opt/paperclip-runner/provider-pack
 COPY --link --chown=0:0 --from=runner-provider-pack /provider-pack-transport/ /opt/paperclip-runner/
 ENV PAPERCLIP_RUNNER_REMOTE_PROVIDER_PACK_PATH=/opt/paperclip-runner/provider-pack
@@ -544,7 +578,8 @@ ENV NODE_ENV=production \
   PAPERCLIP_DEPLOYMENT_MODE=authenticated \
   PAPERCLIP_DEPLOYMENT_EXPOSURE=private \
   OPENCODE_ALLOW_ALL_MODELS=true \
-  GEMINI_SANDBOX=false
+  GEMINI_SANDBOX=false \
+  RTK_TELEMETRY_DISABLED=1
 
 EXPOSE 3100
 

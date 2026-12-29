@@ -2092,6 +2092,36 @@ describe("sandbox managed runtime", () => {
     await expect(readFile(path.join(prepared.assetDirs.plain, "plain.txt"), "utf8")).resolves.toBe("plain asset\n");
   });
 
+  it("replaces an asset whose previous copy holds read-only folders", async () => {
+    const rootDir = await mkdtemp(path.join(os.tmpdir(), "paperclip-sandbox-read-only-"));
+    cleanupDirs.push(rootDir);
+    const localWorkspaceDir = path.join(rootDir, "local-workspace");
+    const remoteWorkspaceDir = path.join(rootDir, "remote-workspace");
+    const localAssetsDir = path.join(rootDir, "local-assets");
+    const skillDir = path.join(localAssetsDir, "skill");
+    await mkdir(localWorkspaceDir, { recursive: true });
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(path.join(skillDir, "SKILL.md"), "first\n", "utf8");
+    const prepare = async () => {
+      const client: SandboxManagedRuntimeClient = plainFilesystemClient();
+      attachFallbackSyncIn(client);
+      return await prepareSandboxManagedRuntime({
+        ...sandboxRuntimeInput(sandboxSpec("sandbox-1", remoteWorkspaceDir), "test-adapter", client, localWorkspaceDir),
+        assets: [{ key: "skills", localDir: localAssetsDir }],
+      });
+    };
+    const remoteSkill = path.join((await prepare()).assetDirs.skills, "skill");
+    await chmod(path.join(remoteSkill, "SKILL.md"), 0o444);
+    await chmod(remoteSkill, 0o555);
+    try {
+      await writeFile(path.join(skillDir, "SKILL.md"), "second\n", "utf8");
+      await prepare();
+      await expect(readFile(path.join(remoteSkill, "SKILL.md"), "utf8")).resolves.toBe("second\n");
+    } finally {
+      await chmod(remoteSkill, 0o755).catch(() => {});
+    }
+  });
+
   it("round-trips a non-codex asset through generic provision + restore contributions", async () => {
     const rootDir = await mkdtemp(path.join(os.tmpdir(), "paperclip-sandbox-seam-"));
     cleanupDirs.push(rootDir);

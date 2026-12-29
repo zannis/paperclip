@@ -111,6 +111,7 @@ import {
   DEFAULT_DECISION_SHELF_DAYS,
   type DecisionRetentionState,
 } from "./decision-retention.js";
+import { relationBlockerCounts } from "./grouped-child-blocker-edge.js";
 import {
   materializeAndReadQueueAndTriage,
   resolveTiedBlockedRootWinners,
@@ -1146,6 +1147,7 @@ async function blockedWorkCountMap(db: Db, companyId: string, blockerIssueIds: s
         .where(and(
           eq(issueRelations.companyId, companyId),
           eq(issueRelations.type, "blocks"),
+          relationBlockerCounts(),
           inArray(issueRelations.issueId, chunk),
           eq(issues.companyId, companyId),
           isNull(issues.hiddenAt),
@@ -1161,6 +1163,7 @@ async function blockedWorkCountMap(db: Db, companyId: string, blockerIssueIds: s
           .where(and(
             eq(issues.companyId, companyId),
             inArray(issues.parentId, chunk),
+            eq(issues.groupedChild, false),
             isNull(issues.hiddenAt),
             notInArray(issues.status, ["done", "cancelled"]),
           ))
