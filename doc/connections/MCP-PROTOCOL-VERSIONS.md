@@ -79,6 +79,10 @@ elicitation, because only that era has a retry path for it (below).
    - Catalog refresh that gets `400` with a saved version: probed again and
      listed once more (listing is read-only).
 
+   Listing tools without a session from a legacy server that answers `400` or
+   `404` is retried once after the handshake. Some servers use `404` for a
+   missing session. If the handshake fails too, the first answer is reported.
+
 **stdio** follows the stdio backward-compatibility rule: send `server/discover`
 first; a `DiscoverResult` or modern error means modern, anything else or no
 answer within 2 seconds means legacy. A server that exits on the unknown method

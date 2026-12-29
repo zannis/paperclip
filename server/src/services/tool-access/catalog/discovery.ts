@@ -295,8 +295,9 @@ export function createToolCatalogDiscovery(db: Db, { now, audit, secrets, creden
       let legacyResponse = await sendToolsList(headers);
       // `tools/list` is read-only, so a 400 can safely be retried after the MCP
       // initialize handshake. Stateful servers such as Supabase require the
-      // returned Mcp-Session-Id on every non-initialization request.
-      if (legacyResponse.status === 400) {
+      // returned Mcp-Session-Id on every non-initialization request. Some, such
+      // as the VictoriaMetrics servers, answer a missing session with 404.
+      if (legacyResponse.status === 400 || legacyResponse.status === 404) {
         try {
           const initialized = await initializeMcpHttpSession({
             send: sendRemote,

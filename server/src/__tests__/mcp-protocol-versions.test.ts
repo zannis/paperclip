@@ -101,7 +101,7 @@ function modernServer(options: { ttlMs?: number; tools?: unknown[]; onList?: () 
 }
 
 /** A 2025-11-25 server with a session: no `server/discover`, no per-request metadata. */
-function legacyServer(options: { answerModernWithSupported?: string[]; tools?: unknown[] } = {}) {
+function legacyServer(options: { answerModernWithSupported?: string[]; tools?: unknown[]; missingSessionStatus?: 400 | 404 } = {}) {
   const requests: Recorded[] = [];
   let sessions = 0;
   const handle = async (_url: string, init: RequestInit): Promise<Response> => {
@@ -117,7 +117,10 @@ function legacyServer(options: { answerModernWithSupported?: string[]; tools?: u
         { headers: { "Mcp-Session-Id": `legacy-${++sessions}` } });
     }
     // Like common SDK servers: anything before the handshake is a bad request.
-    if (!headers.get("mcp-session-id")) return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32000, message: "Bad Request: No valid session ID provided" } }, { status: 400 });
+    if (!headers.get("mcp-session-id")) {
+      if (options.missingSessionStatus === 404) return new Response("Invalid session ID\n", { status: 404 });
+      return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32000, message: "Bad Request: No valid session ID provided" } }, { status: 400 });
+    }
     if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
     if (body.method === "tools/list") return Response.json({ jsonrpc: "2.0", id: body.id, result: { tools: options.tools ?? [tool("lookup")] } });
     if (body.method === "tools/call") return Response.json({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text: "legacy ok" }] } });
@@ -482,6 +485,28 @@ const support = await getEmbeddedPostgresTestSupport();
     expect(toolCall.headers.get("mcp-session-id")).toMatch(/^legacy-/);
     expect(toolCall.headers.get("mcp-method")).toBe("tools/call");
     expect(toolCall.body.params._meta).toBeUndefined();
+  });
+
+  it("connects and reconnects a server that answers 404 before the handshake", async () => {
+    const link = "https://legacy-404.example.com/mcp";
+    const server = legacyServer({ missingSessionStatus: 404 });
+    const { org, service, connected, call, savedConfig } = await connect(server.handle, link);
+    expect(await savedConfig()).toMatchObject({ mcpProtocolVersion: MCP_PROTOCOL_VERSION, mcpSessionRequired: true });
+    expect(await call("lookup")).toMatchObject({ decision: "allowed", result: { data: { isError: false } } });
+
+    // Reconnect rebuilds the config, so the session requirement is discovered again.
+    const again = await service.connectGalleryApp(org.id, { link, name: "Protocol fixture", reconnectConnectionId: connected.connectionId }, actor);
+    expect(again.connectionId).toBe(connected.connectionId);
+    await service.finishGalleryAppConnection(org.id, again.connectionId, {
+      enabledCatalogEntryIds: again.catalog.map((entry) => entry.id), askFirstCatalogEntryIds: [], access: "all_agents",
+    }, actor);
+    expect(await savedConfig()).toMatchObject({ mcpSessionRequired: true });
+    expect(await call("lookup")).toMatchObject({ decision: "allowed", result: { data: { isError: false } } });
+  });
+
+  it("still reports a 404 from an address with no MCP server", async () => {
+    await expect(connect(async () => new Response("Not Found", { status: 404 }), "https://nothing-here.example.com/mcp"))
+      .rejects.toMatchObject({ message: "Remote app returned HTTP 404" });
   });
 
   it("repairs a saved stateless connection whose server rolled back, without replaying the call", async () => {

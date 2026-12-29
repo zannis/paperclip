@@ -102,13 +102,13 @@ function headerRecord(init: RequestInit | undefined): Record<string, string> {
  * tools when the expected header arrives and 401s otherwise, which is all the
  * catalog refresh and health check need.
  */
-function installMcpFixture(requiredHeader: { name: string; value: string }) {
+function installMcpFixture(requiredHeader: { name: string; value: string } | null) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
     const href = String(url);
     const method = (init?.method ?? "GET").toUpperCase();
     const headers = headerRecord(init);
     if (href === MCP_URL && method === "POST") {
-      if (headers[requiredHeader.name.toLowerCase()] !== requiredHeader.value) {
+      if (requiredHeader && headers[requiredHeader.name.toLowerCase()] !== requiredHeader.value) {
         return jsonResponse({ error: "unauthorized" }, 401);
       }
       return jsonResponse({ jsonrpc: "2.0", id: "paperclip-catalog-refresh", result: { tools: FIXTURE_TOOLS } });
@@ -212,12 +212,12 @@ describeEmbeddedPostgres("tool connection removal", () => {
   });
 
   /** Connect a header-authenticated app and finish the wizard for one agent. */
-  async function connectHeaderApp(companyId: string, agentId: string) {
+  async function connectHeaderApp(companyId: string, agentId: string, header: typeof HEADER | null = HEADER) {
     const service = toolAccessService(db);
     const connected = await service.connectGalleryApp(companyId, {
       link: MCP_URL,
       name: `Removal fixture ${randomUUID().slice(0, 8)}`,
-      credentialValues: { [`headers.${HEADER.name}`]: HEADER.value },
+      ...(header ? { credentialValues: { [`headers.${header.name}`]: header.value } } : {}),
     });
     const readEntry = connected.catalog.find((entry) => entry.toolName === "list_things")!;
     const finished = await service.finishGalleryAppConnection(companyId, connected.connectionId, {
@@ -827,5 +827,57 @@ describeEmbeddedPostgres("tool connection removal", () => {
     for (const secretId of originalSecretIds) expect(reconnectedSecretIds).not.toContain(secretId);
     // A fresh connect does not restore the removed connection's installs.
     expect(await service.listConnectionInstalls(reconnected.connectionId, company.id)).toEqual([]);
+  });
+
+  it.each([
+    ["with a credential", HEADER],
+    ["without a credential", null],
+  ])("does not let an update that started before removal bring back a connection %s", async (_label, header) => {
+    installMcpFixture(header);
+    const company = await createCompany(db);
+    const agent = await createAgent(db, company.id);
+    for (const input of [{ name: "Renamed during removal" }, { status: "active" as const, enabled: true }]) {
+      const { service, connectionId } = await connectHeaderApp(company.id, agent.id, header);
+      // Reauthorization runs between the update's first read and its write.
+      const context = {
+        actor: { type: "board", userId: "board-user", source: "local_implicit" },
+        reauthorize: async () => { await service.archiveConnection(connectionId, company.id, { actorType: "user", actorId: "board-user" }); },
+      } as unknown as Parameters<typeof service.updateConnection>[2];
+      await expect(service.updateConnection(connectionId, input, context))
+        .rejects.toMatchObject({ status: 409, details: { code: "connection_archived" } });
+      const [row] = await db.select().from(toolConnections).where(eq(toolConnections.id, connectionId));
+      expect(row).toMatchObject({ status: "archived", enabled: false, credentialRefs: [], credentialSecretRefs: [] });
+    }
+  });
+
+  it("refuses to switch a removed connection back on over the update route, and restores its grant on reconnect", async () => {
+    installMcpFixture(HEADER);
+    const company = await createCompany(db);
+    const agent = await createAgent(db, company.id);
+    const { service, connectionId } = await connectHeaderApp(company.id, agent.id);
+    const app = createRouteApp(db);
+    const activeGrants = () => db.select().from(connectionGrants)
+      .where(and(eq(connectionGrants.connectionId, connectionId), eq(connectionGrants.status, "active")));
+    expect(await activeGrants()).toHaveLength(1);
+    await request(app).delete(`/api/tool-connections/${connectionId}`).expect(200);
+
+    for (const body of [{ status: "active", enabled: true }, { status: "active" }, { status: "draft" }, { enabled: true }]) {
+      const refused = await request(app).patch(`/api/tool-connections/${connectionId}`).send(body).expect(409);
+      expect(refused.body).toMatchObject({ code: "connection_archived" });
+    }
+    const [archived] = await db.select().from(toolConnections).where(eq(toolConnections.id, connectionId));
+    expect(archived).toMatchObject({ status: "archived", enabled: false });
+    expect(await activeGrants()).toEqual([]);
+    // Edits that do not bring the connection back still work.
+    await request(app).patch(`/api/tool-connections/${connectionId}`).send({ name: "Renamed after removal" }).expect(200);
+
+    const reconnected = await service.connectGalleryApp(company.id, {
+      link: MCP_URL,
+      name: archived!.name,
+      reconnectConnectionId: connectionId,
+      credentialValues: { [`headers.${HEADER.name}`]: HEADER.value },
+    });
+    expect(reconnected.connectionId).toBe(connectionId);
+    expect(await activeGrants()).toMatchObject([{ kind: "organization", isDefault: true, revokedAt: null }]);
   });
 });
