@@ -828,4 +828,35 @@ describeEmbeddedPostgres("tool connection removal", () => {
     // A fresh connect does not restore the removed connection's installs.
     expect(await service.listConnectionInstalls(reconnected.connectionId, company.id)).toEqual([]);
   });
+
+  it("refuses to switch a removed connection back on over the update route, and restores its grant on reconnect", async () => {
+    installMcpFixture(HEADER);
+    const company = await createCompany(db);
+    const agent = await createAgent(db, company.id);
+    const { service, connectionId } = await connectHeaderApp(company.id, agent.id);
+    const app = createRouteApp(db);
+    const activeGrants = () => db.select().from(connectionGrants)
+      .where(and(eq(connectionGrants.connectionId, connectionId), eq(connectionGrants.status, "active")));
+    expect(await activeGrants()).toHaveLength(1);
+    await request(app).delete(`/api/tool-connections/${connectionId}`).expect(200);
+
+    for (const body of [{ status: "active", enabled: true }, { status: "active" }, { status: "draft" }, { enabled: true }]) {
+      const refused = await request(app).patch(`/api/tool-connections/${connectionId}`).send(body).expect(409);
+      expect(refused.body).toMatchObject({ code: "connection_archived" });
+    }
+    const [archived] = await db.select().from(toolConnections).where(eq(toolConnections.id, connectionId));
+    expect(archived).toMatchObject({ status: "archived", enabled: false });
+    expect(await activeGrants()).toEqual([]);
+    // Edits that do not bring the connection back still work.
+    await request(app).patch(`/api/tool-connections/${connectionId}`).send({ name: "Renamed after removal" }).expect(200);
+
+    const reconnected = await service.connectGalleryApp(company.id, {
+      link: MCP_URL,
+      name: archived!.name,
+      reconnectConnectionId: connectionId,
+      credentialValues: { [`headers.${HEADER.name}`]: HEADER.value },
+    });
+    expect(reconnected.connectionId).toBe(connectionId);
+    expect(await activeGrants()).toMatchObject([{ kind: "organization", isDefault: true, revokedAt: null }]);
+  });
 });

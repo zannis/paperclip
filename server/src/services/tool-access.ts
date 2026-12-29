@@ -5907,6 +5907,10 @@ export function toolAccessService(
       managementContext?: ConnectionManagementContext,
     ): Promise<ToolConnection> => {
       const existing = await getConnectionRow(connectionId);
+      // Removal revoked the grants, installs and credentials; only reconnect restores them.
+      if (existing.status === "archived" && ((input.status ?? "archived") !== "archived" || input.enabled === true)) {
+        throw conflict("This connection was removed. Reconnect it to use it again.", { code: "connection_archived" });
+      }
       if (managementContext?.actor.type === "agent" && existing.connectionPurpose === "channel"
         && (input.credentialRefs !== undefined || input.credentialSecretRefs !== undefined)) {
         throw forbidden("Use chat endpoint setup to change channel credentials; verification keys require human entry", {
