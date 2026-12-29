@@ -5908,9 +5908,12 @@ export function toolAccessService(
     ): Promise<ToolConnection> => {
       const existing = await getConnectionRow(connectionId);
       // Removal revoked the grants, installs and credentials; only reconnect restores them.
-      if (existing.status === "archived" && ((input.status ?? "archived") !== "archived" || input.enabled === true)) {
-        throw conflict("This connection was removed. Reconnect it to use it again.", { code: "connection_archived" });
-      }
+      const assertNotRevivingRemoved = (current: { status: string }) => {
+        if (current.status === "archived" && ((input.status ?? existing.status) !== "archived" || (input.enabled ?? existing.enabled))) {
+          throw conflict("This connection was removed. Reconnect it to use it again.", { code: "connection_archived" });
+        }
+      };
+      assertNotRevivingRemoved(existing);
       if (managementContext?.actor.type === "agent" && existing.connectionPurpose === "channel"
         && (input.credentialRefs !== undefined || input.credentialSecretRefs !== undefined)) {
         throw forbidden("Use chat endpoint setup to change channel credentials; verification keys require human entry", {
@@ -5953,6 +5956,11 @@ export function toolAccessService(
       await managementContext?.reauthorize();
       const transportConfig = isGoogleSheetsConnectionConfig(config) ? config : (input.transportConfig ?? config);
       const write = async (database: Db) => {
+        // A removal may have committed since `existing` was read.
+        const [locked] = await database.select({ status: toolConnections.status }).from(toolConnections)
+          .where(eq(toolConnections.id, connectionId)).for("update");
+        if (!locked) throw notFound("Tool connection not found");
+        assertNotRevivingRemoved(locked);
         const nextDestinations = await destinationsAfterSettingsChange(database, connectionId, { config, transportConfig }, {
           supplied: [...(input.credentialRefs ?? []), ...(input.credentialSecretRefs ?? [])],
           kept: [...(input.credentialRefs ? [] : existing.credentialRefs), ...(input.credentialSecretRefs ? [] : existing.credentialSecretRefs)],
