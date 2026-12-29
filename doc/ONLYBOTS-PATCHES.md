@@ -478,6 +478,11 @@ fork's pull request checks; its changes are marked "second pass" below.
   macOS SSH runtime (`installMacRuntime` installs nothing from an empty
   directory). GitHub would not schedule the job on the fork at all on
   December 24. The two workflow tests that pin those lines accept the guard.
+- **Fork image layers.** The queue branch only read the build cache, so every
+  image rebuilt its tool and dependency layers. It now writes the cache too,
+  which adds about 4 minutes to the arm64 build and 9 to amd64. `COPY --link`
+  gives parent directories it creates the build time, so the provider-pack
+  trees now hold their full target path with fixed timestamps.
 - **Fork pull request checks.** `low-trust-task-privacy-routes.test.ts` mocks
   the assignment wakeup module with the queue's `issueAssignmentWakeupFires`.
   `tests/runner-e2e/workflow-security.test.ts` accepts the fork's local
