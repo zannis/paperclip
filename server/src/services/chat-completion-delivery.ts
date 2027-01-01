@@ -196,7 +196,7 @@ async function followLateSubtasks(tx: Connection, subtasks: SQL | undefined) {
     .innerJoin(parent, and(eq(parent.id, issues.parentId), eq(parent.companyId, issues.companyId), eq(parent.status, "done")))
     .innerJoin(handoffs, and(eq(handoffs.taskId, parent.id), eq(handoffs.companyId, parent.companyId)))
     .innerJoin(chat, and(eq(chat.id, handoffs.conversationId), eq(chat.companyId, handoffs.companyId)))
-    .where(and(subtasks, isNull(issues.conversationAgentId), isNull(issues.hiddenAt),
+    .where(and(subtasks, eq(issues.groupedChild, false), isNull(issues.conversationAgentId), isNull(issues.hiddenAt),
       notExists(tx.select({ taskId: own.taskId }).from(own).where(eq(own.taskId, issues.id)))));
   if (!candidates.length) return;
   const readers = [...new Map(candidates.map(candidate => [`${candidate.companyId}:${candidate.agentId}:${candidate.userId}`, candidate])).values()];
@@ -369,7 +369,7 @@ async function taskResults(tx: Connection, reader: ChatReader, entries: readonly
       .innerJoin(ranked, eq(ranked.id, issueThreadInteractions.id)).where(lte(ranked.position, 20))
       .orderBy(desc(issueThreadInteractions.resolvedAt), desc(issueThreadInteractions.id)),
     finishedIds.length ? tx.select({ id: issues.id, identifier: issues.identifier, status: issues.status, parentId: issues.parentId }).from(issues)
-      .where(and(eq(issues.companyId, companyId), inArray(issues.parentId, finishedIds), notInArray(issues.status, ["done", "cancelled"]), isNull(issues.hiddenAt),
+      .where(and(eq(issues.companyId, companyId), inArray(issues.parentId, finishedIds), eq(issues.groupedChild, false), notInArray(issues.status, ["done", "cancelled"]), isNull(issues.hiddenAt),
         await readableInChat(tx, reader)))
       .orderBy(asc(issues.createdAt), asc(issues.id)).limit(OPEN_SUBTASK_LIMIT) : [],
   ]);

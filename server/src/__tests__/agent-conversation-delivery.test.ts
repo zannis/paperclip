@@ -7,6 +7,7 @@ import { saveChatSettings } from "../services/chat-settings.js";
 import { deliverConversationComments, heldConversationComments, undeliveredConversationComments } from "../services/agent-conversations.js";
 import { conversationDecisionReceiptsService } from "../services/conversation-decision-receipts.js";
 import { chatCompletionDeliveryService, chatCompletionInstruction, followTaskFromChat, prepareChatCompletionTurn, recordChatCompletion } from "../services/chat-completion-delivery.js";
+import { isHandedOffRun, loadRunningTaskIds } from "../services/chat-update-timing.js";
 import { agentReplyTarget } from "../services/comment-replies.js";
 import { DELIVERY_QUEUES, subscribeDeliveryWork } from "../services/delivery-work-notifications.js";
 import { heartbeatService } from "../services/heartbeat.js";
@@ -328,14 +329,14 @@ const support = await getEmbeddedPostgresTestSupport();
     expect((await list(second!)).items).toMatchObject([{ issueId: task!.id, origin: "followed" }]);
   });
 
-  async function handedOffWithSubtask(parentStatus: string) {
+  async function handedOffWithSubtask(parentStatus: string, groupedChild = false) {
     const f = await fixture("idle");
     const [task] = await db.insert(issues).values({ companyId: f.companyId, title: "Open day plan", identifier: `${f.companyId.slice(0, 8)}-1`,
       status: parentStatus, assigneeAgentId: f.agentId }).returning();
     await db.insert(chatTaskHandoffs).values({ companyId: f.companyId, taskId: task!.id, conversationId: f.chat.id, agentId: f.agentId,
       sessionGeneration: 0, sourceCommentId: f.comment.id });
     const [subtask] = await db.insert(issues).values({ companyId: f.companyId, title: "Snack menu", identifier: `${f.companyId.slice(0, 8)}-2`,
-      parentId: task!.id, status: "todo", assigneeAgentId: f.agentId }).returning();
+      parentId: task!.id, status: "todo", groupedChild, assigneeAgentId: f.agentId }).returning();
     const reports = () => db.select().from(chatCompletionDeliveries).where(eq(chatCompletionDeliveries.taskId, subtask!.id));
     const links = () => db.select().from(chatTaskHandoffs).where(eq(chatTaskHandoffs.taskId, subtask!.id));
     return { ...f, task: task!, subtask: subtask!, reports, links };
@@ -351,6 +352,34 @@ const support = await getEmbeddedPostgresTestSupport();
     await chatCompletionDeliveryService(db, { wakeup }).deliver(report!.id);
     expect(wakeup).toHaveBeenCalledExactlyOnceWith(f.agentId, expect.objectContaining({
       payload: { issueId: f.chat.id, chatCompletionDeliveryIds: [report!.id] } }));
+  });
+
+  it("never reports a grouped child in its parent's chat", async () => {
+    const f = await handedOffWithSubtask("done", true);
+    await issueService(db).update(f.subtask.id, { status: "done" });
+    expect(await f.links()).toEqual([]);
+    expect(await f.reports()).toEqual([]);
+  });
+
+  it("leaves an open grouped child out of its parent's report, run state and panel group", async () => {
+    const f = await handedOffWithSubtask("in_progress", true);
+    const [laneRun] = await db.insert(heartbeatRuns).values({ companyId: f.companyId, agentId: f.agentId, status: "running", issueId: f.subtask.id,
+      contextSnapshot: { issueId: f.subtask.id } }).returning();
+    expect(await loadRunningTaskIds(db, f.companyId, [f.task.id])).toEqual(new Set());
+    expect(await isHandedOffRun(db, laneRun!.id)).toBe(false);
+    const group = async () => (await loadTaskGroups(db, { companyId: f.companyId, taskIds: [f.task.id], viewerUserId: "local-board", readable: sql`true` })).get(f.task.id);
+    const withLane = await group();
+    await db.update(issues).set({ parentId: null }).where(eq(issues.id, f.subtask.id));
+    expect(withLane).toEqual(await group());
+    await db.update(issues).set({ parentId: f.task.id }).where(eq(issues.id, f.subtask.id));
+
+    await issueService(db).update(f.task.id, { status: "done" });
+    const [report] = await db.select().from(chatCompletionDeliveries).where(eq(chatCompletionDeliveries.taskId, f.task.id));
+    const [run] = await db.insert(heartbeatRuns).values({ companyId: f.companyId, agentId: f.agentId, status: "queued", contextSnapshot: { issueId: f.chat.id,
+      wakeReason: "chat_task_completed", chatCompletionDeliveryIds: [report!.id], conversationSessionGeneration: 0 } }).returning();
+    const { contextSnapshot } = await prepareChatCompletionTurn(db, run!);
+    expect((contextSnapshot!.chatCompletionUpdates as { openSubtasks?: unknown }[])[0]!.openSubtasks).toBeUndefined();
+    await db.update(heartbeatRuns).set({ status: "succeeded" }).where(inArray(heartbeatRuns.id, [laneRun!.id, run!.id]));
   });
 
   it("leaves a subtask to its parent's report while the parent is open or was cancelled", async () => {

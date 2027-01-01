@@ -65,7 +65,7 @@ export function nextCheckInAt(lastWordAt: Date, lastMessageAt: Date | null) {
 export function workRunsCondition(task: { id: SQLWrapper; companyId: SQLWrapper }): SQL {
   return sql`exists (select 1 from heartbeat_runs run where run.company_id = ${task.companyId} and run.status in ('queued', 'running')
     and (run.issue_id = ${task.id} or run.issue_id in (select subtask.id from issues subtask
-      where subtask.company_id = ${task.companyId} and subtask.parent_id = ${task.id} and subtask.hidden_at is null)))`;
+      where subtask.company_id = ${task.companyId} and subtask.parent_id = ${task.id} and not subtask.grouped_child and subtask.hidden_at is null)))`;
 }
 const TASK_RUNS = workRunsCondition({ id: sql`task.id`, companyId: sql`task.company_id` });
 
@@ -91,7 +91,7 @@ export async function isHandedOffRun(db: Connection, runId: string) {
   const [row] = Array.from(await db.execute(sql`
     select exists (select 1 from heartbeat_runs run
       join issues task on task.id = run.issue_id and task.company_id = run.company_id
-      join chat_task_handoffs handoff on handoff.task_id = any(array[task.id, task.parent_id]) and handoff.company_id = run.company_id
+      join chat_task_handoffs handoff on handoff.task_id = any(array[task.id, case when not task.grouped_child then task.parent_id end]) and handoff.company_id = run.company_id
       where run.id = ${runId}) as handed_off
   `) as unknown as Iterable<{ handed_off: boolean }>);
   return row?.handed_off ?? false;
@@ -140,7 +140,7 @@ export async function findCheckIns(db: Connection, now: Date) {
           where first.company_id = run.company_id and first.issue_id in (handoff.task_id, run.issue_id)) as started_at
         from heartbeat_runs run
         join issues task on task.id = run.issue_id and task.company_id = run.company_id
-        join chat_task_handoffs handoff on handoff.task_id = any(array[task.id, task.parent_id]) and handoff.company_id = run.company_id
+        join chat_task_handoffs handoff on handoff.task_id = any(array[task.id, case when not task.grouped_child then task.parent_id end]) and handoff.company_id = run.company_id
         where run.status in ('queued', 'running')
       union all select handoff.company_id, handoff.conversation_id, null from chat_task_handoffs handoff
         where handoff.created_at > ${fresh}::timestamptz) work group by work.company_id, work.conversation_id) live
@@ -179,7 +179,7 @@ export async function findCheckIns(db: Connection, now: Date) {
         (select max(comment.created_at) from issue_comments comment where comment.company_id = task.company_id and comment.issue_id = task.id),
         (select max(document.updated_at) from issue_documents document where document.company_id = task.company_id and document.issue_id = task.id),
         (select max(greatest(subtask.created_at, subtask.completed_at)) from issues subtask
-          where subtask.company_id = task.company_id and subtask.parent_id = task.id)))::text, 'none') as event_key
+          where subtask.company_id = task.company_id and subtask.parent_id = task.id and not subtask.grouped_child)))::text, 'none') as event_key
       from chat_task_handoffs handoff join issues task on task.id = handoff.task_id and task.company_id = handoff.company_id
       where handoff.conversation_id = any(${uuidArrayParam(due)}) and task.status not in ('done', 'cancelled') and task.hidden_at is null
         and ${TASK_RUNS}) progress

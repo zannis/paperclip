@@ -81,7 +81,7 @@ async function loadFacts(db: Connection, companyId: string, taskIds: readonly st
         where run.company_id = ${companyId} and run.issue_id = task.id) as ever_ran
     from issues task
     where task.company_id = ${companyId} and task.hidden_at is null
-      and ${withSubtasks ? sql`(task.id = any(${uuidArrayParam(taskIds)}) or (task.parent_id = any(${uuidArrayParam(taskIds)})
+      and ${withSubtasks ? sql`(task.id = any(${uuidArrayParam(taskIds)}) or (task.parent_id = any(${uuidArrayParam(taskIds)}) and not task.grouped_child
           and exists (select 1 from issues where ${issues.id} = task.id and ${readable})))`
         : sql`task.id = any(${uuidArrayParam(taskIds)})`}
   `);

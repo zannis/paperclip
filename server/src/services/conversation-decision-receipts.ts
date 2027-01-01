@@ -185,7 +185,7 @@ export function conversationDecisionReceiptsService(db: Db) {
           options.extraIssueCondition,
         ));
     };
-    const withoutOwnLink = sql`not exists (select 1 from chat_task_handoffs own_handoff where own_handoff.task_id = ${issues.id})`;
+    const withoutOwnLink = sql`not ${issues.groupedChild} and not exists (select 1 from chat_task_handoffs own_handoff where own_handoff.task_id = ${issues.id})`;
     const handoffQuery = linkArm(chatTaskHandoffs, issues.id)
       .unionAll(linkArm(chatTaskHandoffs, issues.parentId, withoutOwnLink))
       .unionAll(linkArm(chatTaskFollows, issues.id))
