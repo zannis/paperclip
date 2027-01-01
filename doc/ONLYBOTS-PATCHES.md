@@ -48,8 +48,8 @@ Local recovery references:
 | TypeSafe connection | Fork PR #7 replayed onto the queue (19 topic commits); upstream PR paperclipai/paperclip#13713 open |
 | Transient upstream turn failures | Ported from onlybots `bin/patch-paperclip-529-recovery.sh` as source: acpx turn failures matching the 529/429/503 shape classify as `acpx_transient_upstream`, join the transient continuation set with a budget of 6, and read as the `transient_upstream` family. Not upstream |
 | Lockfile sync | Retired October 3, 2026: upstream `ffe5e9e2a` ships a lockfile in sync with its overrides |
-| Lane task primitives | Conditional issue PATCH (`expected` preconditions on revision, status, assignee and description hash; atomic status and comment; no self-wake on a conditional park) and a durable idempotency key registry (retain, void, delete tombstones) with board lookup and void routes. Migrations 0295–0296 (renumbered from 0284–0285). For flow's lane-task reuse. Fork-only, not proposed upstream |
-| Grouped lane children | Create-only, board-only `groupedChild` issue flag (migration 0297, renumbered from 0286). A grouped child's completion never wakes its parent (`issue_children_completed`, including native completions), it never relays a stop comment, it is not counted as the parent's open child (including by recovery), and parent subtree holds (cancel, pause, restore) skip it and its descendants. For flow's lane tasks. Fork-only, not proposed upstream |
+| Lane task primitives | Conditional issue PATCH (`expected` preconditions on revision, status, assignee and description hash; atomic status and comment; no self-wake on a conditional park) and a durable idempotency key registry (retain, void, delete tombstones) with board lookup and void routes. Migrations 0611–0612 (renumbered at each rebase). For flow's lane-task reuse. Fork-only, not proposed upstream |
+| Grouped lane children | Create-only, board-only `groupedChild` issue flag (migration 0613, renumbered at each rebase). A grouped child's completion never wakes its parent (`issue_children_completed`, including native completions), it never relays a stop comment, it is not counted as the parent's open child (including by recovery), and parent subtree holds (cancel, pause, restore) skip it and its descendants. It is also left out of the parent's chat: no completion report, open-subtask note, run state or panel group. For flow's lane tasks. Fork-only, not proposed upstream |
 | Fork image publishing | `docker.yml` also triggers on pushes to `patches/onlybots`; only `zannis/paperclip` builds that ref, publishing the multi-arch (amd64, arm64) production image as `ghcr.io/zannis/paperclip:sha-<short>` with upstream's OCI and schema labels. The full-SHA tag and standard-image attestation stay upstream-master-only; upstream has retired the cloud image build. The queue branch also writes `buildcache-<arch>`, and the two large provider-pack layers carry fixed parent-directory timestamps, so a source-only commit reuses the tool, dependency and provider layers. Fork-only, not proposed upstream |
 | Anthropic SDK refresh | Retired October 16, 2026: upstream `v2026.1012.0` overrides `claude-agent-sdk` to 0.3.286, past the patch's 0.3.283 |
 | Lockfile in queue PRs | `pr-trusted.yml`'s "Block manual lockfile edits" skips PRs into `patches/onlybots`: upstream's lockfile refresh runs on `master` only, so a queue PR that changes dependencies carries its own `pnpm-lock.yaml` instead of a direct sync commit after merge. `pr.yml` calls the fork's own `pr-trusted.yml`, not upstream's `master` copy, so this and every other queue change to the checks takes effect. |
@@ -500,8 +500,8 @@ fork's pull request checks; its changes are marked "second pass" below.
   2. Set `inputSha256` and `outputSha256` to the committed lockfile's sha256,
      describe the review in `basis`, and commit.
   3. Run `node tests/runner-e2e/source-sdk-public-inputs.mjs $(git rev-parse HEAD) --write`
-     and commit the registry. A change under `packages/shared/src` or
-     `packages/plugins/sdk/src` needs only this step.
+     and commit the registry. Since January 2, 2027 a source-only change needs
+     none of these steps: upstream reads the source hashes from Git.
 - **Second pass, smaller ports.** The npm override generator no longer reads
   the `>` of a version range (`zod@>=4.0.0 <4.6.6`) as the parent>child
   separator, which had failed the canary dry run and would have failed a git
@@ -541,6 +541,41 @@ passes, and the 106 test files the queue touches pass apart from
 provider typechecks and its unit tests pass apart from `file-sync.test.ts`,
 which needs `/proc`. The full `pnpm
 test:run` and the serialized server suite were not run.
+
+## Upstream update (January 2, 2027)
+
+The queue moved from `142fe05cb4` to upstream `master` at `b757c33a0b` (795
+upstream commits). The old queue tip `00a72d33ca` is anchored at
+`refs/onlybots-backups/sync/onlybots-20270102`. Of its 91 commits, 90 remain and
+one was added.
+
+**Is each fix still needed?** Fifteen independent fixes were reversed to
+upstream's source and their own tests run against it; each fix had at least one
+test fail. The liveness fixes were also read against upstream, because their
+behaviour needs Linux. Upstream `48379b5adb` (#28216) fixes read-only folders
+only in the SSH runtime's scratch cleanup, not in the two paths the queue covers.
+
+- **Retired.** The Claude Agent SDK bump (#13), which had held only its own
+  table row since October. Ten OpenAPI board-only entries upstream now lists.
+  The fork's own map of pre-header migration hashes: upstream added
+  `PUBLISHED_MIGRATION_HASHES`, which now holds the two fork hashes. The SDK
+  source pins: upstream `9d38b2167f` reads source hashes from Git, so only the
+  build inputs stay pinned.
+- **Migration renumbering.** Upstream added 0583–0610. The lane task primitives
+  and grouped children migrations moved from 0583–0585 to 0611–0613 with
+  byte-identical SQL, snapshots rebuilt on upstream's 0610 snapshot.
+- **Grouped children.** Upstream now builds the blocked inbox's blocker graph in
+  memory; `indexBlockerGraphAdjacency` skips grouped children, and the loaders
+  select the flag. The paged read of finished blockers ignores a grouped child's
+  edge to its parent. Upstream's new chat hand-offs report a finished subtask in
+  the chat that started its parent; a separate commit keeps grouped children out.
+- **Internal operation surfaces.** Search passes the exclusion through
+  upstream's new candidate options; upstream's CTEs apply visibility themselves.
+  `unreadInboxIssueIds` has never carried the exclusion.
+- **Watchdog recovery audit, host runner gate, TypeSafe.** Both sides were kept.
+  The store count is 338.
+- **Serialized imports.** Two route tests upstream changed await their
+  `vi.importActual` calls one at a time.
 
 ## Queue CI repair (October 5, 2026)
 
